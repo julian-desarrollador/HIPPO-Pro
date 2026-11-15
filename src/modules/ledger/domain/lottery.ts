@@ -57,15 +57,24 @@ export type LotterySnapshot = {
   audit: AuditEntry[];
   /** The welcome with the starting balance. Missing: not answered yet. */
   startingBalances?: StartingBalancesState;
+  /**
+   * Hípica moved from the provisional 0% to 6,75% once. After that, a rate the
+   * owner sets (0% included) stays.
+   */
+  hipicaDefaultApplied?: boolean;
 };
 
-/** Ticket order. The first seven rates come from one ticket. The last four are a provisional 14% until the owner confirms them. */
+/**
+ * Ticket order. The first seven rates come from one ticket, except Hípica: the
+ * ticket prints 0, and it starts at 6,75%, like a new racetrack. The last four
+ * are a provisional 14% until the owner confirms them.
+ */
 export const LOTTERY_GAMES: readonly LotteryGame[] = [
   { id: "quiniela-ciudad", name: "Quiniela Ciudad", commissionBasisPoints: 2000 },
   { id: "quini-6", name: "Quini 6", commissionBasisPoints: 1400 },
   { id: "loto-plus", name: "Loto Plus", commissionBasisPoints: 1400 },
   { id: "quiniela-poceada", name: "Quiniela Poceada", commissionBasisPoints: 2000 },
-  { id: "hipica", name: "Hípica", commissionBasisPoints: 0 },
+  { id: "hipica", name: "Hípica", commissionBasisPoints: 675 },
   { id: "loto-5-plus", name: "Loto 5 Plus", commissionBasisPoints: 1400 },
   { id: "brinco", name: "Brinco", commissionBasisPoints: 1400 },
   { id: "tombolina", name: "Tombolina", commissionBasisPoints: 1400 },
@@ -85,12 +94,20 @@ export function listedLotteryGames(snapshot: LotterySnapshot): LotteryGame[] {
   return LOTTERY_GAMES.map((game) => snapshot.games.find((item) => item.id === game.id) ?? { ...game });
 }
 
-/** Replaces a pre-ticket list. Retired games with sales stay. Owner rates set after that stay. */
+/**
+ * Replaces a pre-ticket list. Retired games with sales stay. Owner rates set after
+ * that stay. Once, a Hípica still on the old 0% moves to 6,75%; sales already
+ * recorded keep the rate they copied.
+ */
 export function withTicketGames(snapshot: LotterySnapshot): LotterySnapshot {
   const migrated = snapshot.games.some((game) => game.id === "quiniela-ciudad");
+  const moveHipica = snapshot.hipicaDefaultApplied !== true;
   const ticket = LOTTERY_GAMES.map((game) => {
     const existing = snapshot.games.find((item) => item.id === game.id);
     if (!migrated || !existing) {
+      return { ...game };
+    }
+    if (moveHipica && game.id === "hipica" && existing.commissionBasisPoints === 0) {
       return { ...game };
     }
     return { id: game.id, name: game.name, commissionBasisPoints: existing.commissionBasisPoints };
@@ -104,10 +121,10 @@ export function withTicketGames(snapshot: LotterySnapshot): LotterySnapshot {
       const current = snapshot.games[index];
       return current?.id === game.id && current.name === game.name && current.commissionBasisPoints === game.commissionBasisPoints;
     });
-  if (same) {
+  if (same && !moveHipica) {
     return snapshot;
   }
-  return { ...snapshot, games };
+  return { ...snapshot, games, hipicaDefaultApplied: true };
 }
 
 export const TERMINAL_IDS: readonly TerminalId[] = ["1", "2", "3", "4"];

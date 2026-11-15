@@ -26,7 +26,13 @@ export type { CommissionMode, RacetrackRates } from "./domain/racetracks";
 export type { ExpenseCategory } from "./domain/expense-categories";
 export type { CashExpense, CashIncome, CashIncomeKind, RacetrackId, ScheduleDay, TerminalId, ViewerRole } from "./domain/types";
 export type { CashLine, CashPersonLine, CashSummary } from "./application/use-cases/summarize-cash-day";
-export { incomeKindLabel, summarizeCashDay, type CashDayDraft } from "./application/use-cases/summarize-cash-day";
+export {
+  incomeKindLabel,
+  lotteryCashMachine,
+  summarizeCashDay,
+  type CashDayDraft,
+  type ExtraMachine,
+} from "./application/use-cases/summarize-cash-day";
 export { buildScheduleReport, emptyScheduleReportMessage } from "./application/use-cases/build-schedule-report";
 export { ledgerErrorMessage } from "./adapters/inbound/error-messages";
 export { AppShell } from "./adapters/inbound/app-shell";

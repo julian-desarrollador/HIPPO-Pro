@@ -87,16 +87,16 @@ describe("quiniela: cuentas", () => {
     );
     assert.deepEqual(
       summary.games.map((game) => game.commissionCents),
-      [2_000_000, 1_400_000, 1_400_000, 2_000_000, 0, 1_400_000, 1_400_000, 1_400_000, 1_400_000, 1_400_000, 1_400_000],
+      [2_000_000, 1_400_000, 1_400_000, 2_000_000, 675_000, 1_400_000, 1_400_000, 1_400_000, 1_400_000, 1_400_000, 1_400_000],
     );
     assert.equal(
       summary.games.slice(-4).reduce((total, game) => total + game.commissionCents, 0),
       4 * 1_400_000,
     );
     assert.equal(summary.soldCents, 110_000_000);
-    assert.equal(summary.commissionCents, 15_200_000);
-    assert.equal(summary.amountToDepositCents, 94_800_000);
-    assert.equal(summary.owedCents, 94_800_000);
+    assert.equal(summary.commissionCents, 15_875_000);
+    assert.equal(summary.amountToDepositCents, 94_125_000);
+    assert.equal(summary.owedCents, 94_125_000);
     assert.deepEqual(
       settleLotterySale({ soldCents: 11_200_000, prizesCents: 0, cancelledCents: 400_000, commissionBasisPoints: 1400 }),
       { commissionCents: 1_568_000, amountToDepositCents: 9_232_000 },
@@ -199,6 +199,52 @@ describe("quiniela: cuentas", () => {
     assert.equal(aligned.sales.length, 1);
     assert.equal(aligned.sales[0]?.soldCents, 10_000_000);
     assert.equal(aligned.sales[0]?.commissionBasisPoints, 1400);
+  });
+
+  it("Hípica en el 0% de antes pasa una sola vez a 6,75%, y las ventas ya cargadas no cambian", () => {
+    const repository = activeRepository();
+    const snapshot = repository.load()!;
+    repository.save({
+      ...snapshot,
+      games: snapshot.games.map((game) => (game.id === "hipica" ? { ...game, commissionBasisPoints: 0 } : game)),
+      hipicaDefaultApplied: undefined,
+      sales: [
+        {
+          id: "sale-hipica",
+          agencyId: snapshot.agencyId,
+          date: "2026-10-21",
+          terminalId: "1",
+          gameId: "hipica",
+          soldCents: 10_000_000,
+          prizesCents: 0,
+          cancelledCents: 0,
+          commissionBasisPoints: 0,
+        },
+      ],
+    });
+    const moved = withTicketGames(repository.load()!);
+    assert.equal(moved.games.find((game) => game.id === "hipica")?.commissionBasisPoints, 675);
+    assert.equal(moved.hipicaDefaultApplied, true);
+    assert.equal(moved.sales[0]?.commissionBasisPoints, 0);
+    assert.equal(summarizeLotteryMonth(moved, "2026-10").commissionCents, 0);
+    assert.equal(withTicketGames(moved), moved);
+  });
+
+  it("después de eso, un 0% que pone el dueño queda", () => {
+    const repository = activeRepository();
+    const snapshot = withTicketGames(repository.load()!);
+    const ownerZero: LotterySnapshot = {
+      ...snapshot,
+      games: snapshot.games.map((game) => (game.id === "hipica" ? { ...game, commissionBasisPoints: 0 } : game)),
+    };
+    assert.equal(withTicketGames(ownerZero).games.find((game) => game.id === "hipica")?.commissionBasisPoints, 0);
+  });
+
+  it("un día nuevo de Hípica calcula 6,75%", () => {
+    const repository = activeRepository();
+    repository.save(withTicketGames(repository.load()!));
+    recordLotteryDay(repository, { date: "2026-10-21", terminalId: "1", amounts: [{ gameId: "hipica", soldCents: 10_000_000 }] });
+    assert.equal(summarizeLotteryMonth(repository.load()!, "2026-10").commissionCents, 675_000);
   });
 
   it("el saldo con la lotería resta los depósitos y pasa al mes siguiente", () => {

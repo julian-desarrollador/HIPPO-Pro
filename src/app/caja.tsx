@@ -26,11 +26,14 @@ import {
   formatAmountInput,
   incomeKindLabel,
   ledgerErrorMessage,
+  lotteryCashMachine,
   readAmount,
   summarizeCashDay,
   useCashPhotos,
   type CashDayDraft,
+  type ExtraMachine,
   useLedger,
+  useLottery,
   type CashIncome,
   type CashIncomeKind,
   type DayPhotoFile,
@@ -76,7 +79,12 @@ export default function CajaScreen() {
     setViewMonth,
     saveCashDay,
     readOnly,
+    agencyMode,
   } = useLedger();
+  const { agencyDays } = useLottery();
+  // With racing and lottery, the day is loaded on one ticket, in the lottery book.
+  const ticket: ExtraMachine | undefined =
+    agencyMode === "both" ? (day) => lotteryCashMachine(agencyDays, day, "Lotería y hípica") : undefined;
   const photos = useCashPhotos();
   const wide = useWindowDimensions().width >= wideLayout;
   const [date, setDate] = useState(() => openingDate(viewMonth));
@@ -105,13 +113,13 @@ export default function CajaScreen() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const summary = summarizeCashDay(snapshot, date, cashDraft(manual, counted, incomes, expenses));
+  const summary = summarizeCashDay(snapshot, date, cashDraft(manual, counted, incomes, expenses), ticket);
   const saved = snapshot.cashDays?.find((day) => day.agencyId === snapshot.agencyId && day.date === date);
   const savedKey = saved ? `${saved.id}:${saved.incomes.map((item) => item.updatedAt ?? item.createdAt).join()}:${saved.expenses.length}` : "new";
 
   useEffect(() => {
     const day = snapshot.cashDays?.find((item) => item.agencyId === snapshot.agencyId && item.date === date);
-    const opening = day?.openingCents ?? summarizeCashDay(snapshot, date).suggestedOpeningCents ?? 0;
+    const opening = day?.openingCents ?? summarizeCashDay(snapshot, date, undefined, ticket).suggestedOpeningCents ?? 0;
     setManual({
       opening: formatAmountInput(opening),
       commission: formatAmountInput(day?.commissionCents ?? 0),
@@ -270,7 +278,8 @@ export default function CajaScreen() {
   const goToCarga = () => {
     setOpenLine(null);
     setViewMonth(date.slice(0, 7));
-    router.push(`/carga?fecha=${date}` as Href);
+    // /carga sends an agency with lottery to /carga-dia and loses the date: go straight there.
+    router.push((agencyMode === "racing" ? `/carga?fecha=${date}` : `/carga-dia?fecha=${date}`) as Href);
   };
   const openBettor = (bettorId: string) => {
     setOpenLine(null);

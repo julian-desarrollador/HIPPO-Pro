@@ -28,6 +28,45 @@ export type CashMachineLine = {
   paidCents: Cents;
 };
 
+/**
+ * More of the day's machine, kept outside the racing book: in an agency with
+ * racing and lottery, the day is loaded on one ticket in the lottery book.
+ */
+export type ExtraMachine = (date: string) => readonly CashMachineLine[];
+
+/** The minimal shape of a day on the ticket (AgencyDayRow), per terminal. */
+type TicketDay = {
+  id: string;
+  date: string;
+  terminalId: TerminalId;
+  soldByGame: Readonly<Record<string, Cents>>;
+  prizesByGame: Readonly<Record<string, Cents>>;
+  cancelledByGame: Readonly<Record<string, Cents>>;
+};
+
+function sumValues(values: Readonly<Record<string, Cents>>): Cents {
+  return Object.values(values).reduce((total, cents) => total + cents, 0);
+}
+
+/**
+ * The ticket of one day, as machine lines for the Caja: one per terminal, with
+ * every game added up, Hípica included. Paid is the prizes paid.
+ */
+export function lotteryCashMachine(days: readonly TicketDay[], date: string, name: string): CashMachineLine[] {
+  return days
+    .filter((day) => day.date === date)
+    .map((day) => ({
+      id: `ticket-${day.id}`,
+      racetrackName: name,
+      terminalId: day.terminalId,
+      soldCents: sumValues(day.soldByGame),
+      cancelledCents: sumValues(day.cancelledByGame),
+      paidCents: sumValues(day.prizesByGame),
+    }))
+    .filter((line) => line.soldCents !== 0 || line.cancelledCents !== 0 || line.paidCents !== 0)
+    .sort((left, right) => (left.terminalId ?? "").localeCompare(right.terminalId ?? ""));
+}
+
 /** What the screen is typing. The saved day stays in the book until Guardar caja. */
 export type CashDayDraft = {
   openingCents: Cents;
@@ -76,7 +115,7 @@ function sumKind(incomes: readonly CashIncome[], kind: CashIncomeKind): Cents {
   return incomes.filter((income) => income.kind === kind).reduce((total, income) => total + income.amountCents, 0);
 }
 
-function automatic(snapshot: LedgerSnapshot, date: string): {
+function automatic(snapshot: LedgerSnapshot, date: string, extra?: ExtraMachine): {
   soldCents: Cents;
   cancelledCents: Cents;
   paidCents: Cents;
@@ -104,6 +143,13 @@ function automatic(snapshot: LedgerSnapshot, date: string): {
       cancelledCents: day.cancelledCents,
       paidCents: day.paidCents,
     });
+  }
+
+  for (const line of extra?.(date) ?? []) {
+    soldCents += line.soldCents;
+    cancelledCents += line.cancelledCents;
+    paidCents += line.paidCents;
+    machine.push({ ...line });
   }
 
   const collections: CashPersonLine[] = [];
@@ -148,8 +194,8 @@ function blankDay(agencyId: string, date: string): CashDay {
   };
 }
 
-export function cashDayTotal(snapshot: LedgerSnapshot, day: CashDay): Cents {
-  const auto = automatic(snapshot, day.date);
+export function cashDayTotal(snapshot: LedgerSnapshot, day: CashDay, extra?: ExtraMachine): Cents {
+  const auto = automatic(snapshot, day.date, extra);
   const income = day.incomes.reduce((total, item) => total + item.amountCents, 0);
   const expense = day.expenses.reduce((total, item) => total + item.amountCents, 0);
   const collected = auto.collections.reduce((total, item) => total + item.cents, 0);
@@ -177,7 +223,7 @@ export function findCashDay(snapshot: LedgerSnapshot, date: string): CashDay | u
   return (snapshot.cashDays ?? []).find((day) => day.agencyId === snapshot.agencyId && day.date === date);
 }
 
-export function suggestedOpeningCents(snapshot: LedgerSnapshot, date: string): Cents | null {
+export function suggestedOpeningCents(snapshot: LedgerSnapshot, date: string, extra?: ExtraMachine): Cents | null {
   const earlier = (snapshot.cashDays ?? [])
     .filter((day) => day.agencyId === snapshot.agencyId && day.date < date)
     .sort((left, right) => right.date.localeCompare(left.date));
@@ -185,12 +231,17 @@ export function suggestedOpeningCents(snapshot: LedgerSnapshot, date: string): C
   if (!previous) {
     return null;
   }
-  return cashDayTotal(snapshot, previous);
+  return cashDayTotal(snapshot, previous, extra);
 }
 
-export function summarizeCashDay(snapshot: LedgerSnapshot, date: string, draft?: CashDayDraft): CashSummary {
+export function summarizeCashDay(
+  snapshot: LedgerSnapshot,
+  date: string,
+  draft?: CashDayDraft,
+  extra?: ExtraMachine,
+): CashSummary {
   const saved = findCashDay(snapshot, date);
-  const suggested = suggestedOpeningCents(snapshot, date);
+  const suggested = suggestedOpeningCents(snapshot, date, extra);
   const stored = saved ?? { ...blankDay(snapshot.agencyId, date), openingCents: suggested ?? 0 };
   const day: CashDay = draft
     ? {
@@ -206,7 +257,7 @@ export function summarizeCashDay(snapshot: LedgerSnapshot, date: string, draft?:
         expenses: [...draft.expenses],
       }
     : stored;
-  const auto = automatic(snapshot, date);
+  const auto = automatic(snapshot, date, extra);
   const bankIn = sumKind(day.incomes, "bank");
   const partnerIn = sumKind(day.incomes, "partner");
   const otherIn = sumKind(day.incomes, "other");

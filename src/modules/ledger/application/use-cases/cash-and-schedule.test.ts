@@ -10,10 +10,77 @@ import { recordDay } from "./record-day";
 import { saveCashDay } from "./save-cash-day";
 import { saveScheduleDay } from "./save-schedule-day";
 import { buildScheduleReport } from "./build-schedule-report";
-import { summarizeCashDay } from "./summarize-cash-day";
+import { lotteryCashMachine, summarizeCashDay } from "./summarize-cash-day";
 import { summarizeMonth } from "./summarize-month";
 
 const at = "2026-10-17T21:40:00.000Z";
+
+type TicketDay = {
+  id: string;
+  date: string;
+  terminalId: "1" | "2";
+  soldByGame: Record<string, number>;
+  prizesByGame: Record<string, number>;
+  cancelledByGame: Record<string, number>;
+};
+
+describe("caja del día con hípica y lotería", () => {
+  const ticket: TicketDay[] = [
+    {
+      id: "2026-10-17|1",
+      date: "2026-10-17",
+      terminalId: "1",
+      soldByGame: { "quiniela-ciudad": 10_000_000, hipica: 5_000_000 },
+      prizesByGame: { "quiniela-ciudad": 2_000_000 },
+      cancelledByGame: { hipica: 300_000 },
+    },
+    {
+      id: "2026-10-17|2",
+      date: "2026-10-17",
+      terminalId: "2",
+      soldByGame: { "quini-6": 1_000_000 },
+      prizesByGame: {},
+      cancelledByGame: {},
+    },
+    {
+      id: "2026-10-18|1",
+      date: "2026-10-18",
+      terminalId: "1",
+      soldByGame: { "quiniela-ciudad": 9_999_900 },
+      prizesByGame: {},
+      cancelledByGame: {},
+    },
+  ];
+
+  it("la boleta del día entra a la caja, una fila por terminal, con todos los juegos", () => {
+    const lines = lotteryCashMachine(ticket, "2026-10-17", "Lotería y hípica");
+    assert.deepEqual(
+      lines.map((line) => [line.terminalId, line.soldCents, line.paidCents, line.cancelledCents]),
+      [
+        ["1", 15_000_000, 2_000_000, 300_000],
+        ["2", 1_000_000, 0, 0],
+      ],
+    );
+  });
+
+  it("vendido, pagado y anulado de la caja salen de lo cargado en la boleta", () => {
+    const repository = createInMemoryLedgerRepository();
+    const summary = summarizeCashDay(repository.load(), "2026-10-17", undefined, (day) => lotteryCashMachine(ticket, day, "Lotería y hípica"));
+    const line = (key: string) => [...summary.plus, ...summary.minus].find((item) => item.key === key)?.cents;
+    assert.equal(line("sold"), 16_000_000);
+    assert.equal(line("paid"), 2_000_000);
+    assert.equal(line("cancelled"), 300_000);
+    assert.equal(summary.machine.length, 2);
+    assert.equal(summary.machine[0]?.racetrackName, "Lotería y hípica");
+  });
+
+  it("sin la boleta, la caja es la de siempre", () => {
+    const repository = createInMemoryLedgerRepository();
+    const withTicket = summarizeCashDay(repository.load(), "2026-10-19", undefined, (day) => lotteryCashMachine(ticket, day, "Lotería y hípica"));
+    const without = summarizeCashDay(repository.load(), "2026-10-19");
+    assert.deepEqual(withTicket, without);
+  });
+});
 
 describe("caja del día", () => {
   it("cierra la planilla del 17/10 y no mueve agosto", () => {

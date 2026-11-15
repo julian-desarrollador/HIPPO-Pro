@@ -19,6 +19,7 @@ import {
   TERMINAL_IDS,
   chooseImageFile,
   formatAmountInput,
+  formatSignedPercent,
   ledgerErrorMessage,
   readAmount,
   terminalServices,
@@ -111,7 +112,8 @@ export default function CombinedLoadScreen() {
   const params = useLocalSearchParams<{ fecha?: string | string[]; terminal?: string | string[] }>();
   const fecha = one(params.fecha);
   const terminalParam = one(params.terminal);
-  const [date, setDate] = useState(() => openingDate(viewMonth));
+  // From Caja del día: open on that date, to load it.
+  const [date, setDate] = useState(() => (fecha && /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? fecha : openingDate(viewMonth)));
   const [terminalId, setTerminalId] = useState<TerminalId>("1");
   const [month, setMonth] = useState(viewMonth);
   const [amounts, setAmounts] = useState<Record<string, Amounts>>({});
@@ -437,6 +439,12 @@ export default function CombinedLoadScreen() {
       </Card>
       </View>
 
+      {canViewBalances && !readOnly ? (
+        <Text className="text-[15px] leading-5 text-muted">
+          Cada juego muestra su porcentaje al lado de la comisión. Se cambian en Inicio, en Editar porcentajes.
+        </Text>
+      ) : null}
+
       {games.map((game) => (
         <Card key={game.id}>
           <View className="flex-row items-center gap-3">
@@ -460,7 +468,7 @@ export default function CombinedLoadScreen() {
               </Field>
             </View>
             <View className="flex-1" style={wide ? { minWidth: 140 } : undefined}>
-              <Field label="Comisión">
+              <Field label={`Comisión · ${formatSignedPercent(game.commissionBasisPoints)}`}>
                 <AmountField readOnly accessibilityLabel="Comisión" value={commissionInput(livePreview, game.id)} />
               </Field>
             </View>
