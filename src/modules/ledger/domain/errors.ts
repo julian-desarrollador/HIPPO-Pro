@@ -31,6 +31,8 @@ export type LedgerErrorCode =
   | "unknown-staff"
   | "staff-in-use"
   | "unknown-cash"
+  | "cash-day-closed"
+  | "cash-by-shift"
   | "schedule-person-required"
   | "lottery-inactive"
   | "lottery-owner-only"

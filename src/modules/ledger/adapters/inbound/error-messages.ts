@@ -33,6 +33,8 @@ const MESSAGES: Record<LedgerError["code"], string> = {
   "unknown-staff": "Esa persona no está.",
   "staff-in-use": "Esa persona está en el calendario. Sacala de esos días antes.",
   "unknown-cash": "Esa caja no está.",
+  "cash-day-closed": "Este día ya se cerró en una sola caja, en Todo el día.",
+  "cash-by-shift": "Este día se cierra por turno. Elegí la terminal.",
   "schedule-person-required": "Elegí quién se hace cargo del hipódromo.",
   "lottery-inactive": "La quiniela todavía no está activada.",
   "lottery-owner-only": "La quiniela la activa el dueño.",

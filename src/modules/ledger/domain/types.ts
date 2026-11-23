@@ -142,11 +142,15 @@ export type CashExpense = {
   amountCents: Cents;
 };
 
-/** One cash close for a date. Automatic lines are not stored: they come from the day and the bettors. */
+/**
+ * One cash close for a date. Automatic lines are not stored: they come from the day and the bettors.
+ * With a terminal, it is the close of that shift; without one, of the whole day.
+ */
 export type CashDay = {
   id: string;
   agencyId: string;
   date: string;
+  terminalId?: TerminalId;
   openingCents: Cents;
   commissionCents: Cents;
   otherSalesCents: Cents;

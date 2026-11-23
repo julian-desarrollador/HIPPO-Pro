@@ -22,7 +22,9 @@ import { MoneyText } from "@/components/stat-card";
 import { wideLayout } from "@/constants/layout";
 import { palette } from "@/constants/palette";
 import {
+  cashTerminals,
   chooseImageFile,
+  findCashDay,
   formatAmountInput,
   incomeKindLabel,
   ledgerErrorMessage,
@@ -31,17 +33,24 @@ import {
   summarizeCashDay,
   useCashPhotos,
   type CashDayDraft,
+  type CashSummary,
   type ExtraMachine,
   useLedger,
   useLottery,
   type CashIncome,
   type CashIncomeKind,
   type DayPhotoFile,
+  type TerminalId,
 } from "@/modules/ledger";
 
 type ManualKey = "opening" | "commission" | "otherSales" | "salesTax" | "otherPayments" | "bankOut" | "withdrawal";
 
 type ExpenseDraft = { id: string; detail: string; amountCents: number; photo?: DayPhotoFile | null };
+
+type Shift = TerminalId | "day";
+
+/** The hand-typed lines: in the whole day of a date closed by shift, they open the split by terminal. */
+const manualLineKeys = new Set(["opening", "commission", "other-sales", "sales-tax", "other-payments", "bank-out", "withdrawal"]);
 
 const manualByLine: Record<string, ManualKey | undefined> = {
   opening: "opening",
@@ -85,6 +94,14 @@ export default function CajaScreen() {
   // With racing and lottery, the day is loaded on one ticket, in the lottery book.
   const ticket: ExtraMachine | undefined =
     agencyMode === "both" ? (day) => lotteryCashMachine(agencyDays, day, "Lotería y hípica") : undefined;
+  // Each shift loads on its terminal. With two or more terminals, the Caja closes by shift.
+  const terminals = cashTerminals(snapshot, agencyMode === "both" ? agencyDays.map((day) => day.terminalId) : []);
+  const [shift, setShift] = useState<Shift>("day");
+  const terminalId = terminals.length >= 2 && shift !== "day" ? shift : undefined;
+  const shiftOptions: { id: Shift; label: string }[] = [
+    { id: "day", label: "Todo el día" },
+    ...terminals.map((id) => ({ id, label: `Terminal ${id}` })),
+  ];
   const photos = useCashPhotos();
   const wide = useWindowDimensions().width >= wideLayout;
   const [date, setDate] = useState(() => openingDate(viewMonth));
@@ -113,13 +130,18 @@ export default function CajaScreen() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const summary = summarizeCashDay(snapshot, date, cashDraft(manual, counted, incomes, expenses), ticket);
-  const saved = snapshot.cashDays?.find((day) => day.agencyId === snapshot.agencyId && day.date === date);
-  const savedKey = saved ? `${saved.id}:${saved.incomes.map((item) => item.updatedAt ?? item.createdAt).join()}:${saved.expenses.length}` : "new";
+  const summary = summarizeCashDay(snapshot, date, cashDraft(manual, counted, incomes, expenses), ticket, terminalId);
+  // A sum of shifts, or a shift of a day closed in one cash, is not typed.
+  const locked = summary.locked !== null;
+  const frozen = readOnly || locked;
+  const shownIncomes = locked ? summary.incomes : incomes;
+  const shownExpenses: ExpenseDraft[] = locked ? summary.expenses.map((expense) => ({ ...expense, photo: null })) : expenses;
+  const saved = findCashDay(snapshot, date, terminalId);
+  const savedKey = saved ? `${saved.id}:${saved.incomes.map((item) => item.updatedAt ?? item.createdAt).join()}:${saved.expenses.length}` : `new:${terminalId ?? "day"}`;
 
   useEffect(() => {
-    const day = snapshot.cashDays?.find((item) => item.agencyId === snapshot.agencyId && item.date === date);
-    const opening = day?.openingCents ?? summarizeCashDay(snapshot, date, undefined, ticket).suggestedOpeningCents ?? 0;
+    const day = findCashDay(snapshot, date, terminalId);
+    const opening = day?.openingCents ?? summarizeCashDay(snapshot, date, undefined, ticket, terminalId).suggestedOpeningCents ?? 0;
     setManual({
       opening: formatAmountInput(opening),
       commission: formatAmountInput(day?.commissionCents ?? 0),
@@ -215,6 +237,9 @@ export default function CajaScreen() {
   }
 
   async function onSave() {
+    if (locked) {
+      return;
+    }
     const openingCents = readAmount(manual.opening, true);
     const commissionCents = readAmount(manual.commission, true);
     const otherSalesCents = readAmount(manual.otherSales, true);
@@ -242,6 +267,7 @@ export default function CajaScreen() {
     try {
       const savedDay = await saveCashDay({
         date,
+        ...(terminalId ? { terminalId } : {}),
         actorName: displayName.trim() || "Dueño",
         at: new Date().toISOString(),
         openingCents,
@@ -293,9 +319,12 @@ export default function CajaScreen() {
           <Field label="Fecha">
             <DateField value={date} onChange={setDate} />
           </Field>
-          <Text className="text-[15px] text-muted">
-            {summary.saved ? "Caja guardada." : "Sin guardar. El inicio propone el total anterior."}
-          </Text>
+          {terminals.length >= 2 ? (
+            <Field label="Turno">
+              <ChoiceChips options={shiftOptions} value={terminalId ?? "day"} onChange={setShift} />
+            </Field>
+          ) : null}
+          <Text className="text-[15px] text-muted">{cashStatus(summary)}</Text>
         </View>
       </Card>
 
@@ -307,7 +336,7 @@ export default function CajaScreen() {
           plusCents={summary.plusCents}
           minusCents={summary.minusCents}
           manual={manual}
-          readOnly={readOnly}
+          readOnly={frozen}
           onManual={onManual}
           onOpen={setOpenLine}
         />
@@ -316,9 +345,9 @@ export default function CajaScreen() {
       <View className="mt-4">
         <CashClose
           totalCents={summary.totalCents}
-          counted={counted}
+          counted={locked ? formatAmountInput(summary.countedCents ?? 0) : counted}
           differenceCents={summary.differenceCents}
-          readOnly={readOnly}
+          readOnly={frozen}
           saving={saving}
           error={error}
           message={message}
@@ -331,7 +360,7 @@ export default function CajaScreen() {
         <Card>
           <SectionTitle title="Efectivo que entró" />
           <Text className="mt-2 text-[15px] text-muted">Cada fila es plata en efectivo. Queda quién la cargó y a qué hora.</Text>
-          {readOnly ? null : (
+          {frozen ? null : (
             <View className="mt-4 gap-3">
               <Field label="Tipo">
                 <ChoiceChips options={incomeOptions} value={incomeKind} onChange={setIncomeKind} />
@@ -346,8 +375,8 @@ export default function CajaScreen() {
             </View>
           )}
           <View className="mt-4 gap-2">
-            {incomes.length === 0 ? <Text className="text-[15px] text-muted">Todavía no entró efectivo.</Text> : null}
-            {incomes.map((income) => (
+            {shownIncomes.length === 0 ? <Text className="text-[15px] text-muted">Todavía no entró efectivo.</Text> : null}
+            {shownIncomes.map((income) => (
               <View key={income.id} className="rounded-[14px] border border-line px-4 py-3">
                 <Text className="text-[17px] font-semibold text-navy">{incomeKindLabel(income.kind)}</Text>
                 {income.detail ? <Text className="text-[15px] text-ink">{income.detail}</Text> : null}
@@ -356,7 +385,7 @@ export default function CajaScreen() {
                 {income.updatedBy && income.updatedAt ? (
                   <Text className="text-[15px] text-muted">Cambió {income.updatedBy} a las {formatWhen(income.updatedAt)}</Text>
                 ) : null}
-                {readOnly ? null : (
+                {frozen ? null : (
                   <View className="mt-2 flex-row gap-4">
                     <Pressable
                       accessibilityRole="button"
@@ -395,7 +424,7 @@ export default function CajaScreen() {
       <View className="mt-4">
         <Card>
           <SectionTitle title="Gastos" />
-          {readOnly ? null : (
+          {frozen ? null : (
             <View className="mt-3 gap-3">
               <Field label="Detalle">
                 <TextField value={expenseDetail} onChangeText={setExpenseDetail} placeholder="Almuerzo" accessibilityLabel="Detalle del gasto" />
@@ -407,12 +436,12 @@ export default function CajaScreen() {
             </View>
           )}
           <View className="mt-3 gap-2">
-            {expenses.length === 0 ? <Text className="text-[15px] text-muted">Sin gastos de caja.</Text> : null}
-            {expenses.map((expense) => (
+            {shownExpenses.length === 0 ? <Text className="text-[15px] text-muted">Sin gastos de caja.</Text> : null}
+            {shownExpenses.map((expense) => (
               <View key={expense.id} className="gap-1">
                 <Text className="text-[17px] text-ink">{expense.detail}</Text>
                 <MoneyText cents={expense.amountCents} size="sm" />
-                {photos && !readOnly ? (
+                {photos && !frozen ? (
                   <SecondaryButton label={expense.photo || photoIds.has(expense.id) ? "Cambiar foto" : "Subir imagen"} onPress={() => void attachPhoto(expense.id)} />
                 ) : null}
               </View>
@@ -462,8 +491,39 @@ function cashDraft(
   };
 }
 
-function lineExplanation(key: string, date: string): string {
-  const day = formatIsoDate(date);
+function cashStatus(summary: CashSummary): string {
+  if (summary.locked === "sum") {
+    return "Suma los turnos. Cada turno se cierra en su terminal.";
+  }
+  if (summary.locked === "day-closed") {
+    return "Este día se cerró en una sola caja, en Todo el día.";
+  }
+  if (summary.saved) {
+    return "Caja guardada.";
+  }
+  if (summary.suggestedFrom === "previous-day") {
+    return "Sin guardar. El inicio propone el total del día anterior.";
+  }
+  if (summary.suggestedFrom) {
+    return `Sin guardar. El inicio propone el total de Terminal ${summary.suggestedFrom}.`;
+  }
+  return "Sin guardar.";
+}
+
+function lineExplanation(key: string, summary: CashSummary): string {
+  const day = formatIsoDate(summary.date);
+  const fromShifts = summary.locked === "sum" && manualLineKeys.has(key);
+  if (fromShifts && key === "opening") {
+    const first = summary.byShift.opening?.[0]?.terminalId;
+    return first ? `Es el inicio del primer turno, Terminal ${first}.` : "Es el inicio del primer turno.";
+  }
+  if (fromShifts) {
+    return "Suma lo que cargó cada turno.";
+  }
+  const accounts = summary.accountsTerminalId;
+  if ((key === "collections" || key === "debts") && summary.terminalId && accounts && accounts !== summary.terminalId) {
+    return `Las cuentas corrientes entran en la caja de Terminal ${accounts}, el último turno del día.`;
+  }
   if (key === "sold") {
     return `Suma lo vendido en Carga del ${day}.`;
   }
@@ -474,7 +534,7 @@ function lineExplanation(key: string, date: string): string {
     return `Suma los cancelados de Carga del ${day}.`;
   }
   if (key === "collections") {
-    return `Suma los pagos de Cuentas corrientes del ${day}.`;
+    return `Suma los pagos y lo que ganaron los apostadores en Cuentas corrientes del ${day}.`;
   }
   if (key === "debts") {
     return `Suma lo apostado en Cuentas corrientes del ${day}.`;
@@ -499,12 +559,13 @@ function CashLineDetail({
   onOpenBettor,
 }: {
   lineKey: string | null;
-  summary: ReturnType<typeof summarizeCashDay>;
+  summary: CashSummary;
   onClose: () => void;
   onGoToCarga: () => void;
   onOpenBettor: (bettorId: string) => void;
 }) {
   const line = [...summary.plus, ...summary.minus].find((item) => item.key === lineKey);
+  const shiftRows = line && summary.locked === "sum" && manualLineKeys.has(line.key) ? (summary.byShift[line.key] ?? []) : null;
   const machineAmount =
     lineKey === "sold" ? "soldCents" : lineKey === "paid" ? "paidCents" : lineKey === "cancelled" ? "cancelledCents" : null;
   const people = lineKey === "collections" ? summary.collections : lineKey === "debts" ? summary.debts : null;
@@ -512,7 +573,21 @@ function CashLineDetail({
   const incomes = incomeKind ? summary.incomes.filter((income) => income.kind === incomeKind) : null;
   return (
     <Dialog visible={line !== undefined} title={line?.label ?? ""} onClose={onClose}>
-      {line ? <Text className="text-[15px] text-ink">{lineExplanation(line.key, summary.date)}</Text> : null}
+      {line ? <Text className="text-[15px] text-ink">{lineExplanation(line.key, summary)}</Text> : null}
+      {shiftRows ? (
+        shiftRows.length === 0 ? (
+          <Text className="text-[15px] text-muted">Ningún turno cargó este renglón.</Text>
+        ) : (
+          <View>
+            {shiftRows.map((row, index) => (
+              <View key={row.terminalId} className={`flex-row items-center justify-between gap-3 py-2 ${index === 0 ? "" : "border-t border-line"}`}>
+                <Text className="min-w-0 flex-1 text-[15px] text-ink">Terminal {row.terminalId}</Text>
+                <MoneyText cents={row.cents} size="sm" />
+              </View>
+            ))}
+          </View>
+        )
+      ) : null}
       {machineAmount ? (
         summary.machine.length === 0 ? (
           <Text className="text-[15px] text-muted">Todavía no hay Carga de este día.</Text>
@@ -544,7 +619,9 @@ function CashLineDetail({
                 onPress={() => onOpenBettor(row.bettorId)}
                 className={`flex-row items-center justify-between gap-3 py-2 ${index === 0 ? "" : "border-t border-line"}`}
               >
-                <Text className="min-w-0 flex-1 text-[15px] text-ink">{row.name}</Text>
+                <Text className="min-w-0 flex-1 text-[15px] text-ink">
+                  {row.kind === "won" ? `${row.name} · ganó con un ticket` : row.name}
+                </Text>
                 <View className="flex-row items-center gap-1">
                   <MoneyText cents={row.cents} size="sm" />
                   <Ionicons name="chevron-forward" size={16} color={palette.accent} />

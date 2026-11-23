@@ -3,7 +3,7 @@ import { incomeKindLabel } from "./summarize-cash-day";
 import { expenseCategoryLabel, listExpenseCategories } from "../../domain/expense-categories";
 import { formatCents, formatSignedPercent } from "../../domain/money";
 import { currentCommissionBasisPoints, listRacetracks } from "../../domain/racetracks";
-import type { AuditEntry, BettorPlay, CashIncome, LedgerSnapshot, ViewerRole } from "../../domain/types";
+import type { AuditEntry, BettorPlay, CashDay, CashIncome, LedgerSnapshot, ViewerRole } from "../../domain/types";
 import { createId } from "../create-id";
 import { racetrackOpeningCents } from "./manage-racetracks";
 import { carriedOpeningCents } from "./summarize-month";
@@ -343,7 +343,7 @@ function diffPlays(before: LedgerSnapshot, after: LedgerSnapshot): string[] {
     const old = previous.get(id);
     if (!old) {
       lines.push(
-        `Cargó un día de ${bettorName(after, play.bettorId)}: apostó ${formatCents(playStake(play))} y cobró ${formatCents(playPayout(play))}.`,
+        `Cargó un día de ${bettorName(after, play.bettorId)}: apostó ${formatCents(playStake(play))} y ganó ${formatCents(playPayout(play))}.`,
       );
       continue;
     }
@@ -358,7 +358,7 @@ function diffPlays(before: LedgerSnapshot, after: LedgerSnapshot): string[] {
       clauses.push(`Lo apostado pasó de ${formatCents(playStake(old))} a ${formatCents(playStake(play))}.`);
     }
     if (playPayout(old) !== playPayout(play)) {
-      clauses.push(`Lo cobrado pasó de ${formatCents(playPayout(old))} a ${formatCents(playPayout(play))}.`);
+      clauses.push(`Lo que ganó pasó de ${formatCents(playPayout(old))} a ${formatCents(playPayout(play))}.`);
     }
     if (clauses.length > 0) {
       lines.push(`Editó un día de ${bettorName(before, old.bettorId)}. ${clauses.join(" ")}`);
@@ -376,6 +376,11 @@ function incomePhrase(income: CashIncome): string {
   return `${formatCents(income.amountCents)} en ${incomeKindLabel(income.kind).toLocaleLowerCase("es")}`;
 }
 
+/** «la caja del 23/11», or «la caja de Terminal 2 del 23/11» for a shift. */
+function cashName(day: CashDay): string {
+  return day.terminalId ? `la caja de Terminal ${day.terminalId} del ${formatDay(day.date)}` : `la caja del ${formatDay(day.date)}`;
+}
+
 function diffCash(before: LedgerSnapshot, after: LedgerSnapshot): string[] {
   const lines: string[] = [];
   const previous = new Map((before.cashDays ?? []).map((day) => [day.id, day]));
@@ -387,20 +392,20 @@ function diffCash(before: LedgerSnapshot, after: LedgerSnapshot): string[] {
     for (const [incomeId, income] of newIncomes) {
       const prior = oldIncomes.get(incomeId);
       if (!prior) {
-        lines.push(`Ingresó ${incomePhrase(income)} en la caja del ${formatDay(day.date)}.`);
+        lines.push(`Ingresó ${incomePhrase(income)} en ${cashName(day)}.`);
         continue;
       }
       if (prior.kind !== income.kind || prior.detail !== income.detail || prior.amountCents !== income.amountCents) {
-        lines.push(`Cambió un ingreso de ${incomePhrase(prior)} a ${incomePhrase(income)} en la caja del ${formatDay(day.date)}.`);
+        lines.push(`Cambió un ingreso de ${incomePhrase(prior)} a ${incomePhrase(income)} en ${cashName(day)}.`);
       }
     }
     for (const [incomeId, income] of oldIncomes) {
       if (!newIncomes.has(incomeId)) {
-        lines.push(`Quitó un ingreso de ${incomePhrase(income)} de la caja del ${formatDay(day.date)}.`);
+        lines.push(`Quitó un ingreso de ${incomePhrase(income)} de ${cashName(day)}.`);
       }
     }
     if (!old) {
-      lines.push(`Guardó la caja del ${formatDay(day.date)}.`);
+      lines.push(`Guardó ${cashName(day)}.`);
       continue;
     }
     const manualChanged =
@@ -414,12 +419,12 @@ function diffCash(before: LedgerSnapshot, after: LedgerSnapshot): string[] {
       old.countedCents !== day.countedCents ||
       old.expenses.length !== day.expenses.length;
     if (manualChanged) {
-      lines.push(`Editó la caja del ${formatDay(day.date)}.`);
+      lines.push(`Editó ${cashName(day)}.`);
     }
   }
   for (const [id, day] of previous) {
     if (!next.has(id)) {
-      lines.push(`Quitó la caja del ${formatDay(day.date)}.`);
+      lines.push(`Quitó ${cashName(day)}.`);
     }
   }
   return lines;

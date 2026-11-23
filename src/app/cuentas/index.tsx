@@ -149,7 +149,7 @@ export default function CuentasScreen() {
             />
           </View>
           <Text className="text-[15px] text-muted">
-            {readOnly ? "Tocá el nombre para ver los movimientos." : "Tocá el nombre para cargar lo que apostó, lo que cobró y los pagos."}
+            {readOnly ? "Tocá el nombre para ver los movimientos." : "Tocá el nombre para cargar lo que apostó, lo que ganó y los pagos."}
           </Text>
         </>
       ) : null}

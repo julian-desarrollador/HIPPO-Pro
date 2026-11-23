@@ -82,6 +82,206 @@ describe("caja del día con hípica y lotería", () => {
   });
 });
 
+describe("caja del día: lo que ganó el apostador", () => {
+  it("el dividendo entra a Cobro de deudas, junto con los pagos, y sube el total", () => {
+    const repository = createInMemoryLedgerRepository();
+    const bettor = addBettor(repository, { name: "Ruso" });
+    recordBettorPayment(repository, { bettorId: bettor.id, date: "2026-11-02", amountCents: 500_000 });
+    const before = summarizeCashDay(repository.load(), "2026-11-02");
+    recordBettorPlay(repository, { bettorId: bettor.id, date: "2026-11-02", amountCents: 3_120_000, payoutCents: 1_000_000 });
+    const summary = summarizeCashDay(repository.load(), "2026-11-02");
+    assert.equal(summary.plus.find((line) => line.key === "collections")?.cents, 1_500_000);
+    assert.deepEqual(
+      summary.collections.map((line) => [line.kind, line.cents]),
+      [
+        ["payment", 500_000],
+        ["won", 1_000_000],
+      ],
+    );
+    assert.equal(summary.minus.find((line) => line.key === "debts")?.cents, 3_120_000);
+    assert.equal(summary.totalCents - before.totalCents, 1_000_000 - 3_120_000);
+  });
+
+  it("la caja del día siguiente propone el total que ya cuenta lo que ganó", () => {
+    const repository = createInMemoryLedgerRepository();
+    const bettor = addBettor(repository, { name: "Ruso" });
+    recordBettorPlay(repository, { bettorId: bettor.id, date: "2026-11-02", amountCents: 100_000, payoutCents: 1_000_000 });
+    saveCashDay(repository, {
+      date: "2026-11-02",
+      actorName: "Fede",
+      at,
+      openingCents: 100_000,
+      commissionCents: 0,
+      otherSalesCents: 0,
+      salesTaxCents: 0,
+      otherPaymentsCents: 0,
+      bankOutCents: 0,
+      personalWithdrawalCents: 0,
+      incomes: [],
+      expenses: [],
+    });
+    assert.equal(summarizeCashDay(repository.load(), "2026-11-03").suggestedOpeningCents, 1_000_000);
+  });
+
+  it("un día sin dividendo no suma nada en Cobro de deudas", () => {
+    const repository = createInMemoryLedgerRepository();
+    const bettor = addBettor(repository, { name: "Ruso" });
+    recordBettorPlay(repository, { bettorId: bettor.id, date: "2026-11-02", amountCents: 3_120_000, payoutCents: 0 });
+    const summary = summarizeCashDay(repository.load(), "2026-11-02");
+    assert.equal(summary.plus.find((line) => line.key === "collections")?.cents, 0);
+    assert.equal(summary.collections.length, 0);
+  });
+});
+
+describe("caja por turno", () => {
+  const blank = {
+    actorName: "Fede",
+    at,
+    commissionCents: 0,
+    otherSalesCents: 0,
+    salesTaxCents: 0,
+    otherPaymentsCents: 0,
+    bankOutCents: 0,
+    personalWithdrawalCents: 0,
+    incomes: [],
+    expenses: [],
+  };
+  const line = (summary: ReturnType<typeof summarizeCashDay>, key: string) =>
+    [...summary.plus, ...summary.minus].find((item) => item.key === key)?.cents;
+
+  function twoShifts() {
+    const repository = createInMemoryLedgerRepository();
+    saveCashDay(repository, { ...blank, date: "2026-11-09", openingCents: 500_000 });
+    recordDay(repository, { date: "2026-11-10", racetrackId: "san-isidro", terminalId: "1", soldCents: 10_000_000, cancelledCents: 100_000, paidCents: 2_000_000 });
+    recordDay(repository, { date: "2026-11-10", racetrackId: "san-isidro", terminalId: "2", soldCents: 6_000_000, cancelledCents: 0, paidCents: 1_000_000 });
+    const bettor = addBettor(repository, { name: "Ruso" });
+    recordBettorPayment(repository, { bettorId: bettor.id, date: "2026-11-10", amountCents: 300_000 });
+    recordBettorPlay(repository, { bettorId: bettor.id, date: "2026-11-10", amountCents: 200_000, payoutCents: 0 });
+    return repository;
+  }
+
+  function closeBoth() {
+    const repository = twoShifts();
+    saveCashDay(repository, { ...blank, date: "2026-11-10", terminalId: "1", openingCents: 500_000, otherSalesCents: 100_000, otherPaymentsCents: 50_000 });
+    saveCashDay(repository, {
+      ...blank,
+      date: "2026-11-10",
+      terminalId: "2",
+      openingCents: 8_450_000,
+      otherSalesCents: 200_000,
+      otherPaymentsCents: 70_000,
+      countedCents: 13_000_000,
+    });
+    return repository;
+  }
+
+  it("cada turno ve solo la venta de máquina de su terminal", () => {
+    const snapshot = twoShifts().load();
+    const first = summarizeCashDay(snapshot, "2026-11-10", undefined, undefined, "1");
+    const second = summarizeCashDay(snapshot, "2026-11-10", undefined, undefined, "2");
+    assert.deepEqual([line(first, "sold"), line(first, "paid"), line(first, "cancelled")], [10_000_000, 2_000_000, 100_000]);
+    assert.deepEqual([line(second, "sold"), line(second, "paid"), line(second, "cancelled")], [6_000_000, 1_000_000, 0]);
+    assert.deepEqual(first.shifts, ["1", "2"]);
+    assert.equal(line(summarizeCashDay(snapshot, "2026-11-10"), "sold"), 16_000_000);
+  });
+
+  it("con la boleta, cada turno ve solo la fila de su terminal", () => {
+    const repository = createInMemoryLedgerRepository();
+    const ticket: TicketDay[] = [
+      { id: "2026-11-10|1", date: "2026-11-10", terminalId: "1", soldByGame: { "quiniela-ciudad": 4_000_000 }, prizesByGame: {}, cancelledByGame: {} },
+      { id: "2026-11-10|2", date: "2026-11-10", terminalId: "2", soldByGame: { hipica: 3_000_000 }, prizesByGame: { hipica: 500_000 }, cancelledByGame: {} },
+    ];
+    const extra = (day: string) => lotteryCashMachine(ticket, day, "Lotería y hípica");
+    const second = summarizeCashDay(repository.load(), "2026-11-10", undefined, extra, "2");
+    assert.equal(line(second, "sold"), 3_000_000);
+    assert.equal(line(second, "paid"), 500_000);
+    assert.deepEqual(second.machine.map((item) => item.terminalId), ["2"]);
+  });
+
+  it("el primer turno propone el cierre del día anterior y el segundo el total del primero", () => {
+    const repository = twoShifts();
+    const first = summarizeCashDay(repository.load(), "2026-11-10", undefined, undefined, "1");
+    assert.equal(first.suggestedOpeningCents, 500_000);
+    assert.equal(first.suggestedFrom, "previous-day");
+    saveCashDay(repository, { ...blank, date: "2026-11-10", terminalId: "1", openingCents: 500_000, otherSalesCents: 100_000, otherPaymentsCents: 50_000 });
+    const closedFirst = summarizeCashDay(repository.load(), "2026-11-10", undefined, undefined, "1");
+    assert.equal(closedFirst.totalCents, 8_450_000);
+    const second = summarizeCashDay(repository.load(), "2026-11-10", undefined, undefined, "2");
+    assert.equal(second.suggestedOpeningCents, 8_450_000);
+    assert.equal(second.suggestedFrom, "1");
+    assert.equal(second.openingCents, 8_450_000);
+  });
+
+  it("las cuentas corrientes entran solo en el último turno", () => {
+    const snapshot = twoShifts().load();
+    const first = summarizeCashDay(snapshot, "2026-11-10", undefined, undefined, "1");
+    const second = summarizeCashDay(snapshot, "2026-11-10", undefined, undefined, "2");
+    assert.equal(first.accountsTerminalId, "2");
+    assert.equal(line(first, "collections"), 0);
+    assert.equal(line(first, "debts"), 0);
+    assert.equal(line(second, "collections"), 300_000);
+    assert.equal(line(second, "debts"), 200_000);
+  });
+
+  it("todo el día suma los turnos, no se tipea y da lo mismo que el último turno", () => {
+    const snapshot = closeBoth().load();
+    const second = summarizeCashDay(snapshot, "2026-11-10", undefined, undefined, "2");
+    assert.equal(second.totalCents, 13_680_000);
+    const day = summarizeCashDay(snapshot, "2026-11-10");
+    assert.equal(day.locked, "sum");
+    assert.equal(day.openingCents, 500_000);
+    assert.equal(line(day, "other-sales"), 300_000);
+    assert.equal(line(day, "other-payments"), 120_000);
+    assert.equal(line(day, "collections"), 300_000);
+    assert.equal(line(day, "debts"), 200_000);
+    assert.equal(day.totalCents, second.totalCents);
+    assert.equal(day.countedCents, 13_000_000);
+    assert.equal(day.differenceCents, -680_000);
+    assert.deepEqual(
+      day.byShift["other-sales"]?.map((item) => [item.terminalId, item.cents]),
+      [
+        ["1", 100_000],
+        ["2", 200_000],
+      ],
+    );
+    assert.equal(day.plus.find((item) => item.key === "other-sales")?.source, "de los turnos");
+  });
+
+  it("el día siguiente propone el total de todo el día", () => {
+    const snapshot = closeBoth().load();
+    assert.equal(summarizeCashDay(snapshot, "2026-11-11").suggestedOpeningCents, 13_680_000);
+  });
+
+  it("un día se cierra de una sola manera: por turno o en una sola caja", () => {
+    const repository = closeBoth();
+    assert.throws(
+      () => saveCashDay(repository, { ...blank, date: "2026-11-10", openingCents: 500_000 }),
+      (error: unknown) => error instanceof LedgerError && error.code === "cash-by-shift",
+    );
+    assert.throws(
+      () => saveCashDay(repository, { ...blank, date: "2026-11-09", terminalId: "1", openingCents: 500_000 }),
+      (error: unknown) => error instanceof LedgerError && error.code === "cash-day-closed",
+    );
+    assert.equal(summarizeCashDay(repository.load(), "2026-11-09", undefined, undefined, "1").locked, "day-closed");
+  });
+
+  it("el historial dice de qué terminal es la caja", () => {
+    const repository = twoShifts();
+    const before = repository.load();
+    saveCashDay(repository, { ...blank, date: "2026-11-10", terminalId: "2", openingCents: 100_000 });
+    assert.match(describeLedgerChange(before, repository.load()) ?? "", /Guardó la caja de Terminal 2 del/);
+  });
+
+  it("con una sola terminal, la caja del día es la de siempre", () => {
+    const repository = createInMemoryLedgerRepository();
+    recordDay(repository, { date: "2026-11-10", racetrackId: "san-isidro", terminalId: "1", soldCents: 1_000_000, cancelledCents: 0, paidCents: 0 });
+    const summary = summarizeCashDay(repository.load(), "2026-11-10");
+    assert.equal(summary.locked, null);
+    assert.equal(line(summary, "sold"), 1_000_000);
+    assert.equal(summary.plus.find((item) => item.key === "other-sales")?.source, "");
+  });
+});
+
 describe("caja del día", () => {
   it("cierra la planilla del 17/10 y no mueve agosto", () => {
     const repository = createInMemoryLedgerRepository();

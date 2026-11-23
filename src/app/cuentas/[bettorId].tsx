@@ -209,11 +209,11 @@ export function BettorFolder({ bettorId, onBack }: { bettorId: string; onBack: (
           <Field label="Lo que apostó">
             <AmountField debt value={playAmount} onChangeText={setPlayAmount} />
           </Field>
-          <Field label="Lo que cobró">
+          <Field label="Lo que ganó">
             <AmountField gain value={payoutAmount} onChangeText={setPayoutAmount} />
           </Field>
           <Text className="text-[15px] leading-5 text-muted">
-            Lo que cobró es el dividendo del ticket. Si no cobró, dejalo vacío.
+            Lo que ganó es el dividendo del ticket. Baja su deuda y entra a la Caja en Cobro de deudas. Si no ganó, dejalo vacío.
           </Text>
           <Feedback error={playError} message={playMessage} />
           <PrimaryButton label={editingPlayId ? "Guardar cambios" : "Registrar día"} onPress={() => void onSavePlay()} />
@@ -247,7 +247,7 @@ export function BettorFolder({ bettorId, onBack }: { bettorId: string; onBack: (
           },
           {
             key: "payout",
-            header: "Cobró",
+            header: "Ganó",
             align: "right",
             compact: true,
             node: (row) => <MoneyOrDash gain cents={row.kind === "play" ? (row.payoutCents ?? 0) : null} />,

@@ -1,5 +1,6 @@
 import { LedgerError } from "../../domain/errors";
-import type { CashDay, CashExpense, CashIncome, CashIncomeKind } from "../../domain/types";
+import { isTerminalId } from "../../domain/lottery";
+import type { CashDay, CashExpense, CashIncome, CashIncomeKind, TerminalId } from "../../domain/types";
 import { assertCents, assertIsoDate } from "../../domain/validation";
 import { createId } from "../create-id";
 import type { LedgerRepository } from "../ports/ledger-repository";
@@ -20,6 +21,8 @@ export type CashExpenseDraft = {
 
 export type SaveCashDayInput = {
   date: string;
+  /** The shift's terminal. Without one, the cash is the whole day. */
+  terminalId?: TerminalId;
   actorName: string;
   at: string;
   openingCents: number;
@@ -100,14 +103,29 @@ export function saveCashDay(repository: LedgerRepository, input: SaveCashDayInpu
     assertManual(input.countedCents);
   }
 
+  if (input.terminalId !== undefined && !isTerminalId(input.terminalId)) {
+    throw new LedgerError("unknown-terminal");
+  }
+
   const snapshot = repository.load();
-  const existing = findCashDay(snapshot, input.date);
+  // A date closes one way: in one cash for the whole day, or shift by shift.
+  if (input.terminalId && findCashDay(snapshot, input.date)) {
+    throw new LedgerError("cash-day-closed");
+  }
+  if (
+    !input.terminalId &&
+    (snapshot.cashDays ?? []).some((day) => day.agencyId === snapshot.agencyId && day.date === input.date && day.terminalId !== undefined)
+  ) {
+    throw new LedgerError("cash-by-shift");
+  }
+  const existing = findCashDay(snapshot, input.date, input.terminalId);
   const previousIncomes = new Map((existing?.incomes ?? []).map((income) => [income.id, income]));
   const previousExpenses = new Map((existing?.expenses ?? []).map((expense) => [expense.id, expense]));
   const day: CashDay = {
     id: existing?.id ?? createId("cash"),
     agencyId: snapshot.agencyId,
     date: input.date,
+    ...(input.terminalId ? { terminalId: input.terminalId } : {}),
     openingCents: input.openingCents,
     commissionCents: input.commissionCents,
     otherSalesCents: input.otherSalesCents,

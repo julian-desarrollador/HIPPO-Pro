@@ -25,8 +25,10 @@ export {
 export type { CommissionMode, RacetrackRates } from "./domain/racetracks";
 export type { ExpenseCategory } from "./domain/expense-categories";
 export type { CashExpense, CashIncome, CashIncomeKind, RacetrackId, ScheduleDay, TerminalId, ViewerRole } from "./domain/types";
-export type { CashLine, CashPersonLine, CashSummary } from "./application/use-cases/summarize-cash-day";
+export type { CashLine, CashLock, CashPersonLine, CashShiftAmount, CashSummary } from "./application/use-cases/summarize-cash-day";
 export {
+  cashTerminals,
+  findCashDay,
   incomeKindLabel,
   lotteryCashMachine,
   summarizeCashDay,
