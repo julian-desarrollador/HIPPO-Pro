@@ -27,10 +27,13 @@ import { AccountPanel } from "@/components/account-panel";
 import { AgenciesPanel, AgencyMenuList } from "@/components/agencies-panel";
 import { ConfirmDialog, Dialog, SecondaryButton } from "@/components/form-controls";
 import { HelpPanel } from "@/components/help-panel";
+import { OpenBranchPanel } from "@/components/open-branch";
 import { OperatorsPanel } from "@/components/operators-panel";
 import { SidebarContext } from "@/components/sidebar-menu";
 import { SupportInbox } from "@/components/support-inbox";
 import { TrashPanel } from "@/components/trash-panel";
+import { canOpenBranch, groupAgencies, ownedGroup } from "@/modules/identity/branch";
+import { useBranchAdmin } from "@/modules/identity/branch-admin";
 import { canAddService, useLedger, type AgencyChoice, type AgencyMode, type AgencyService, type ViewerRole } from "@/modules/ledger";
 
 const TAB_ICONS = {
@@ -43,6 +46,7 @@ const TAB_ICONS = {
   calendario: "calendar",
   historial: "time",
   resultado: "stats-chart",
+  sucursales: "business",
 } as const;
 
 type TabIcon = keyof typeof TAB_ICONS;
@@ -59,6 +63,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/calendario": "Calendario",
   "/historial": "Historial",
   "/resultado": "Resultado",
+  "/sucursales": "Mis sucursales",
   "/quiniela": "Inicio",
   "/quiniela/index": "Inicio",
   "/quiniela/carga": "Carga del día",
@@ -102,7 +107,10 @@ const pinnedToViewport = (
 ) as ViewStyle;
 
 export default function AppTabs() {
-  const { canViewBalances } = useLedger();
+  const { canViewBalances, agencies, sessionAgencyId, readOnly } = useLedger();
+  const branches = useBranchAdmin();
+  // Mis sucursales: an owner with two agencies or more in the same group.
+  const showBranches = canViewBalances && !readOnly && branches !== null && ownedGroup(agencies, sessionAgencyId).length >= 2;
   const [collapsed, setCollapsed] = useState(false);
   const [railOnly, setRailOnly] = useState(false);
   const width = useRef(new Animated.Value(sidebarWidth)).current;
@@ -183,6 +191,12 @@ export default function AppTabs() {
           {canViewBalances ? (
             <TabTrigger name="quiniela-resultado" href={"/quiniela/resultado" as Href} asChild>
               <TabButton icon="resultado">Resultado</TabButton>
+            </TabTrigger>
+          ) : null}
+          {/* Last in the menu, after the lottery pages too. */}
+          {showBranches ? (
+            <TabTrigger name="sucursales" href={"/sucursales" as Href} asChild>
+              <TabButton icon="sucursales">Mis sucursales</TabButton>
             </TabTrigger>
           ) : null}
         </CustomTabList>
@@ -281,7 +295,10 @@ export function TabButton({
 
 export function CustomTabList(props: TabListProps) {
   const { children, style: listStyle, ...rest } = props;
-  const { role, displayName, agencyName, agencyMode, userId, canInviteOwners, canCreateAgencies, canManageTrash, setRole, signOut, snapshot, addService, removeService, readOnly, agencies, switchAgency } = useLedger();
+  const { role, displayName, agencyName, agencyMode, userId, canInviteOwners, canCreateAgencies, canManageTrash, setRole, signOut, snapshot, addService, removeService, readOnly, personalVisit, agencies, switchAgency, sessionAgencyId } = useLedger();
+  const branchAdmin = useBranchAdmin();
+  const branchOpener = branchAdmin !== null && !readOnly && !personalVisit && canOpenBranch(agencies, sessionAgencyId);
+  const [branchOpen, setBranchOpen] = useState(false);
   const serviceToAdd = role === "owner" && !readOnly ? canAddService(agencyMode) : null;
   const canRemoveService = role === "owner" && !readOnly && agencyMode === "both" && removeService !== null;
   const [operatorsOpen, setOperatorsOpen] = useState(false);
@@ -448,6 +465,7 @@ export function CustomTabList(props: TabListProps) {
                 onOpenAgencies={canCreateAgencies ? () => setAgenciesOpen(true) : null}
                 onOpenTrash={canCreateAgencies && canManageTrash ? () => setTrashOpen(true) : null}
                 onOpenMyAccount={() => setMyAccountOpen(true)}
+                onOpenBranch={branchOpener ? () => setBranchOpen(true) : null}
                 agencies={canCreateAgencies ? [] : agencies}
                 viewedAgencyId={snapshot.agencyId}
                 onSwitchAgency={switchAgency}
@@ -535,6 +553,16 @@ export function CustomTabList(props: TabListProps) {
         userId={userId}
         agencyId={readOnly ? "" : snapshot.agencyId}
       />
+      {branchOpener ? (
+        <OpenBranchPanel
+          visible={branchOpen}
+          onClose={() => setBranchOpen(false)}
+          onBack={() => {
+            setBranchOpen(false);
+            setAccountOpen(true);
+          }}
+        />
+      ) : null}
       <AccountPanel
         visible={myAccountOpen}
         onClose={() => setMyAccountOpen(false)}
@@ -736,6 +764,7 @@ function AccountMenu({
   onOpenAgencies,
   onOpenTrash,
   onOpenMyAccount,
+  onOpenBranch,
   agencies,
   viewedAgencyId,
   onSwitchAgency,
@@ -756,6 +785,8 @@ function AccountMenu({
   onOpenAgencies: (() => void) | null;
   onOpenTrash: (() => void) | null;
   onOpenMyAccount: () => void;
+  /** Abrir sucursal: an owner of the agency open in the session. */
+  onOpenBranch: (() => void) | null;
   /** This account's agencies. Agencias already lists them for whoever creates agencies. */
   agencies: readonly AgencyChoice[];
   viewedAgencyId: string;
@@ -824,6 +855,7 @@ function AccountMenu({
               />
             ) : null}
             {onOpenOperators ? <SecondaryButton label="Operadores" onPress={() => pick(onOpenOperators)} /> : null}
+            {onOpenBranch ? <SecondaryButton label="Abrir sucursal" onPress={() => pick(onOpenBranch)} /> : null}
             {onOpenAgencies ? <SecondaryButton label="Agencias" onPress={() => pick(onOpenAgencies)} /> : null}
             {onOpenTrash ? <SecondaryButton label="Papelera" onPress={() => pick(onOpenTrash)} /> : null}
             {onOpenSupport ? <SecondaryButton label="Consultas" onPress={() => pick(onOpenSupport)} /> : null}
@@ -904,22 +936,29 @@ function YourAgencies({
   onPick: (agencyId: string) => void;
 }) {
   const palette = usePalette();
+  const ordered = groupAgencies(agencies);
   return (
     <View className="gap-2">
       <Text className="text-[15px] font-semibold uppercase text-muted" style={{ letterSpacing: 1 }}>
         Tus agencias
       </Text>
       <View className="overflow-hidden rounded-[14px] border border-line">
-        {agencies.map((agency, index) => {
+        {ordered.map((agency, index) => {
           const here = agency.agencyId === viewedAgencyId;
-          const last = index === agencies.length - 1;
+          const last = index === ordered.length - 1;
           const row = (
             <>
-              <View className="min-w-0 flex-1 flex-row items-center gap-2">
+              <View className={`min-w-0 flex-1 flex-row flex-wrap items-center gap-2 ${agency.isBranch ? "pl-4" : ""}`}>
+                {agency.isBranch ? <Ionicons name="return-down-forward" size={16} color={palette.muted} /> : null}
                 <Text className="shrink text-[17px] font-semibold text-navy" numberOfLines={1}>
                   {agency.name}
                 </Text>
                 <ServiceIcons mode={agency.mode} />
+                {agency.isBranch ? (
+                  <View className="rounded-full bg-tint px-2 py-0.5">
+                    <Text className="text-[13px] font-semibold text-navy">Sucursal</Text>
+                  </View>
+                ) : null}
               </View>
               {here ? (
                 <Text className="shrink-0 text-[15px] text-muted">Estás acá</Text>

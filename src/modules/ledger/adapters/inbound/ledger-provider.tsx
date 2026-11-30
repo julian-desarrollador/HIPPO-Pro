@@ -69,7 +69,16 @@ import type { LedgerRepository } from "../../application/ports/ledger-repository
 import type { LedgerSnapshot } from "../../domain/types";
 
 /** An agency the signed-in account is in. */
-export type AgencyChoice = { agencyId: string; name: string; mode: AgencyMode; role: ViewerRole };
+export type AgencyChoice = {
+  agencyId: string;
+  name: string;
+  mode: AgencyMode;
+  role: ViewerRole;
+  /** A branch: the main agency of its group (branches.sql). */
+  branchOf?: string;
+  /** Opened with full access, not as a member of it. */
+  viaFullAccess?: boolean;
+};
 
 type LedgerContextValue = {
   role: ViewerRole;

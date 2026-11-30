@@ -3,6 +3,7 @@ import { createClient, type Session, type SupabaseClient } from "@supabase/supab
 
 import { NewPasswordScreen, SessionNotice, SignInScreen } from "@/components/sign-in-screen";
 import { AgencyAdminProvider, type OpenedAgency } from "@/modules/identity/agency-admin";
+import { BranchAdminProvider } from "@/modules/identity/branch-admin";
 import { membershipsFrom, personMarks, pickAgency, rememberedAgencyKey, withFullAccess, type Membership } from "@/modules/identity/memberships";
 import { OperatorAdminProvider, readFunctionMessage } from "@/modules/identity/operator-admin";
 import { ledgerErrorMessage } from "./error-messages";
@@ -135,10 +136,13 @@ function rememberAgency(userId: string, agencyId: string): void {
 }
 
 /** Every real agency that is not in the trash, for an account with full access. */
-async function loadRealAgencies(client: SupabaseClient): Promise<{ agencyId: string; name: string; mode: AgencyMode }[]> {
+async function loadRealAgencies(
+  client: SupabaseClient,
+): Promise<{ agencyId: string; name: string; mode: AgencyMode; branchOf: string }[]> {
+  // "*" keeps the read working before branches.sql adds branch_of.
   const { data, error } = await client
     .from("agencies")
-    .select("agency_id, name, product_mode")
+    .select("*")
     .is("archived_at", null)
     .is("personal_user_id", null)
     .order("name");
@@ -147,7 +151,12 @@ async function loadRealAgencies(client: SupabaseClient): Promise<{ agencyId: str
   }
   return data.flatMap((row: Record<string, unknown>) =>
     typeof row.agency_id === "string" && typeof row.name === "string" && row.name.trim()
-      ? [{ agencyId: row.agency_id, name: row.name.trim(), mode: agencyModeFrom(row.product_mode) }]
+      ? [{
+          agencyId: row.agency_id,
+          name: row.name.trim(),
+          mode: agencyModeFrom(row.product_mode),
+          branchOf: typeof row.branch_of === "string" ? row.branch_of : "",
+        }]
       : [],
   );
 }
@@ -155,11 +164,12 @@ async function loadRealAgencies(client: SupabaseClient): Promise<{ agencyId: str
 async function loadAgency(
   client: SupabaseClient,
   agencyId: string,
-): Promise<{ name: string; mode: AgencyMode; found: boolean }> {
+): Promise<{ name: string; mode: AgencyMode; found: boolean; branchOf: string }> {
   const fallbackName = agencyId === PREVIEW_AGENCY_ID ? PREVIEW_AGENCY_NAME : "Agencia";
+  // "*" keeps the read working before branches.sql adds branch_of.
   const { data, error } = await client
     .from("agencies")
-    .select("name, product_mode")
+    .select("*")
     .eq("agency_id", agencyId)
     .maybeSingle();
   if (error) {
@@ -168,11 +178,12 @@ async function loadAgency(
       !nameOnly.error && nameOnly.data && typeof nameOnly.data.name === "string" && nameOnly.data.name.trim()
         ? nameOnly.data.name.trim()
         : fallbackName;
-    return { name, mode: "racing", found: true };
+    return { name, mode: "racing", found: true, branchOf: "" };
   }
   const name = data && typeof data.name === "string" && data.name.trim() ? data.name.trim() : fallbackName;
   // A profile always points to an existing agency, so a missing row means it was removed.
-  return { name, mode: agencyModeFrom(data?.product_mode), found: data !== null };
+  const branchOf = data && typeof data.branch_of === "string" ? data.branch_of : "";
+  return { name, mode: agencyModeFrom(data?.product_mode), found: data !== null, branchOf };
 }
 
 function localPreviewMode(): AgencyMode {
@@ -432,18 +443,18 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
     }
     try {
       // Each agency's name and mode. A removed one leaves the list.
-      const open: (Membership & { name: string; mode: AgencyMode })[] = [];
+      const open: (Membership & { name: string; mode: AgencyMode; branchOf: string; viaFullAccess?: boolean })[] = [];
       for (const membership of memberships) {
         const agency = await loadAgency(client, membership.agencyId);
         if (agency.found) {
-          open.push({ ...membership, name: agency.name, mode: agency.mode });
+          open.push({ ...membership, name: agency.name, mode: agency.mode, branchOf: agency.branchOf });
         }
       }
       // Full access: every other real agency, as owner, in one read.
       if (personMarks(memberships).canAccessAll) {
         for (const added of withFullAccess(open, await loadRealAgencies(client))) {
           if (added.extra) {
-            open.push({ ...added, name: added.extra.name, mode: added.extra.mode });
+            open.push({ ...added, name: added.extra.name, mode: added.extra.mode, branchOf: added.extra.branchOf, viaFullAccess: true });
           }
         }
       }
@@ -470,7 +481,14 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
         ...personMarks(memberships),
         email: session.user.email ?? "",
         agencyMode: active.mode,
-        agencies: open.map((agency) => ({ agencyId: agency.agencyId, name: agency.name, mode: agency.mode, role: agency.role })),
+        agencies: open.map((agency) => ({
+          agencyId: agency.agencyId,
+          name: agency.name,
+          mode: agency.mode,
+          role: agency.role,
+          ...(agency.branchOf ? { branchOf: agency.branchOf } : {}),
+          ...(agency.viaFullAccess ? { viaFullAccess: true } : {}),
+        })),
         repository,
       });
     } catch {
@@ -593,6 +611,23 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
     void client.auth.getSession().then(({ data }) => adopt(data.session));
   }
 
+  /** A branch was just opened: read the account's agencies again and open it. */
+  const openBranchAgency = useCallback(
+    (agencyId: string) => {
+      const current = phaseRef.current;
+      if (current.status !== "ready") {
+        return;
+      }
+      rememberAgency(current.userId, agencyId);
+      setVisit(null);
+      setPhase({ status: "loading" });
+      void client.auth.getSession().then(({ data }) => adopt(data.session));
+    },
+    // adopt reads the latest session and phase through refs and the client.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [client],
+  );
+
   function openVisit(agency: OpenedAgency) {
     setVisit({
       agencyId: agency.agencyId,
@@ -685,9 +720,11 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
   const pages = (
     <OperatorAdminProvider client={client} agencyId={phase.agencyId} canInviteOwners={phase.canInviteOwners}>
       <AgencyAdminProvider client={client} enabled={phase.canCreateAgencies}>
-        <AgencyVisitProvider value={{ open: openVisit, openPersonal, leave: () => setVisit(null) }}>
-          {children}
-        </AgencyVisitProvider>
+        <BranchAdminProvider client={client} onOpened={openBranchAgency}>
+          <AgencyVisitProvider value={{ open: openVisit, openPersonal, leave: () => setVisit(null) }}>
+            {children}
+          </AgencyVisitProvider>
+        </BranchAdminProvider>
       </AgencyAdminProvider>
     </OperatorAdminProvider>
   );

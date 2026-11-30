@@ -3,7 +3,7 @@
 -- and that a removed agency no longer opens for its own people.
 -- Run it in the SQL editor after agencies.sql, close-ledger.sql,
 -- day-photos.sql, deposit-photos.sql, cash-photos.sql, expense-photos.sql, personal-agencies.sql,
--- lottery-ledgers.sql, multi-agency.sql and full-access.sql, and again after any change to a policy.
+-- lottery-ledgers.sql, multi-agency.sql, full-access.sql and branches.sql, and again after any change to a policy.
 -- Everything runs inside one transaction that is rolled back: the test
 -- users, agencies, books and photos never stay. A leak stops the run with
 -- an error that starts with FUGA. The last line says it passed.
@@ -589,6 +589,85 @@ where user_id = '00000000-0000-4000-8000-00000000a001';
 update public.agencies set archived_at = null where agency_id = 'aislamiento-c';
 delete from public.ledgers where agency_id in ('aislamiento-c', 'aislamiento-propia-b');
 delete from public.agencies where agency_id = 'aislamiento-propia-b';
+
+-- A branch is another agency. B does not see A's branch, and someone who is
+-- only in the branch does not see the main agency.
+reset role;
+insert into public.agencies (agency_id, name, branch_of, created_by) values
+  ('aislamiento-a-centro', 'Prueba A Centro', 'aislamiento-a', '00000000-0000-4000-8000-00000000a001');
+insert into public.profiles (user_id, agency_id, role, display_name, email) values
+  ('00000000-0000-4000-8000-00000000a001', 'aislamiento-a-centro', 'owner', 'Prueba A', 'aislamiento-a@example.invalid'),
+  ('00000000-0000-4000-8000-00000000a003', 'aislamiento-a-centro', 'operator', 'Prueba C', 'aislamiento-c@example.invalid');
+insert into public.ledgers (agency_id, snapshot) values
+  ('aislamiento-a-centro', '{"agencyId":"aislamiento-a-centro","month":"2026-10","days":[],"deposits":[],"expenses":[],"openingBalances":[]}');
+set local role authenticated;
+
+do $$
+declare
+  n integer;
+begin
+  perform set_config(
+    'request.jwt.claims',
+    json_build_object('sub', '00000000-0000-4000-8000-00000000a002', 'role', 'authenticated')::text,
+    true
+  );
+  select count(*) into n from public.ledgers where agency_id = 'aislamiento-a-centro';
+  if n <> 0 then
+    raise exception 'FUGA: B lee el libro de la sucursal de A';
+  end if;
+  select count(*) into n from public.agencies where agency_id = 'aislamiento-a-centro';
+  if n <> 0 then
+    raise exception 'FUGA: B lee el nombre de la sucursal de A';
+  end if;
+  select count(*) into n from public.profiles where agency_id = 'aislamiento-a-centro';
+  if n <> 0 then
+    raise exception 'FUGA: B lee las personas de la sucursal de A';
+  end if;
+
+  perform set_config(
+    'request.jwt.claims',
+    json_build_object('sub', '00000000-0000-4000-8000-00000000a003', 'role', 'authenticated')::text,
+    true
+  );
+  select count(*) into n from public.ledgers where agency_id = 'aislamiento-a';
+  if n <> 0 then
+    raise exception 'FUGA: un operador de la sucursal lee el libro de la principal';
+  end if;
+  select count(*) into n from public.ledgers where agency_id = 'aislamiento-a-centro';
+  if n <> 1 then
+    raise exception 'La prueba no anda: el operador de la sucursal no lee su libro';
+  end if;
+  begin
+    update public.agencies set branch_of = null where agency_id = 'aislamiento-a-centro';
+    get diagnostics n = row_count;
+    if n <> 0 then
+      raise exception 'FUGA: un operador cambia de qué agencia es la sucursal';
+    end if;
+  exception when insufficient_privilege then null;
+  end;
+
+  perform set_config(
+    'request.jwt.claims',
+    json_build_object('sub', '00000000-0000-4000-8000-00000000a001', 'role', 'authenticated')::text,
+    true
+  );
+  select count(*) into n from public.ledgers where agency_id in ('aislamiento-a', 'aislamiento-a-centro');
+  if n <> 2 then
+    raise exception 'La prueba no anda: el dueño no lee la principal y la sucursal';
+  end if;
+  begin
+    insert into public.agencies (agency_id, name, branch_of, created_by)
+    values ('aislamiento-a-otra', 'Prueba A Otra', 'aislamiento-a', '00000000-0000-4000-8000-00000000a001');
+    raise exception 'FUGA: un dueño abre una sucursal sin la función';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+
+reset role;
+delete from public.ledgers where agency_id = 'aislamiento-a-centro';
+delete from public.profiles where agency_id = 'aislamiento-a-centro';
+delete from public.agencies where agency_id = 'aislamiento-a-centro';
 
 -- A removed agency keeps its rows, but its own people no longer open them.
 reset role;

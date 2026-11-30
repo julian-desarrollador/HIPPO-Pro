@@ -36,6 +36,7 @@ export {
   type ExtraMachine,
 } from "./application/use-cases/summarize-cash-day";
 export { buildScheduleReport, emptyScheduleReportMessage } from "./application/use-cases/build-schedule-report";
+export { summarizeBranches, type BranchBook, type BranchMonth, type BranchesMonth } from "./application/use-cases/summarize-branches";
 export { ledgerErrorMessage } from "./adapters/inbound/error-messages";
 export { AppShell } from "./adapters/inbound/app-shell";
 export { useAgencyVisit } from "./adapters/inbound/agency-visit";

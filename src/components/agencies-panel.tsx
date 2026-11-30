@@ -41,6 +41,9 @@ function testTag(agency: AgencyEntry): string | null {
   if (agency.kind === "test") {
     return agency.testOf ? `Prueba de ${agency.testOf}` : "Prueba de otra persona";
   }
+  if (agency.branchOfName) {
+    return `Sucursal de ${agency.branchOfName}`;
+  }
   return null;
 }
 

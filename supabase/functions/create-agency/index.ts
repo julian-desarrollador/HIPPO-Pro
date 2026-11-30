@@ -20,53 +20,22 @@
 
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 
+import {
+  agencyIdFromName,
+  agencyNameProblem,
+  corsHeaders,
+  emptyAgencySnapshot,
+  insertAgency,
+  json,
+  nameTaken,
+  productModeOf,
+  readText,
+  removeAgency,
+} from "../_shared/agencies.ts";
 import { accountFor, addPersonToAgency, agencyCount, hasFullAccess, removePersonFromAgency } from "../_shared/memberships.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
 
 const publishedOrigin = "https://hippopro.com.ar";
 const legacyOrigin = "https://hippo-pro.vercel.app";
-
-const agencyNameMaxLength = 80;
-
-const doloresRacetrackIds = ["san-isidro", "palermo", "la-plata"];
-const doloresPartnerCategoryIds = ["adelanto-fede", "adelanto-mati", "retiro-sag-fede", "retiro-sag-mati"];
-
-function json(status: number, body: Record<string, unknown>): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
-
-function agencyIdFromName(name: string): string {
-  return name
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 50)
-    .replace(/-+$/g, "");
-}
-
-function personalAgencyNameProblem(agencyName: string): string | null {
-  const name = agencyName.trim();
-  if (!name) {
-    return "Escribí el nombre de la agencia.";
-  }
-  if (name.length > agencyNameMaxLength) {
-    return "El nombre de la agencia es muy largo.";
-  }
-  if (!agencyIdFromName(name)) {
-    return "El nombre de la agencia necesita letras o números.";
-  }
-  return null;
-}
 
 function personalAgencyId(name: string): string {
   const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 6);
@@ -74,7 +43,7 @@ function personalAgencyId(name: string): string {
 }
 
 function newAgencyProblem(agencyName: string, ownerName: string, ownerEmail: string): string | null {
-  const nameProblem = personalAgencyNameProblem(agencyName);
+  const nameProblem = agencyNameProblem(agencyName);
   if (nameProblem) {
     return nameProblem;
   }
@@ -89,31 +58,6 @@ function newAgencyProblem(agencyName: string, ownerName: string, ownerEmail: str
     return "El correo no es válido.";
   }
   return null;
-}
-
-function currentMonth(): string {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Argentina/Buenos_Aires",
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(new Date());
-  const year = parts.find((part) => part.type === "year")?.value ?? "";
-  const month = parts.find((part) => part.type === "month")?.value ?? "";
-  return `${year}-${month}`;
-}
-
-/** Keep aligned with createEmptyAgencySnapshot in src/modules/ledger/adapters/outbound/starting-snapshot.ts. */
-function emptyAgencySnapshot(agencyId: string): Record<string, unknown> {
-  return {
-    agencyId,
-    month: currentMonth(),
-    days: [],
-    deposits: [],
-    expenses: [],
-    openingBalances: [],
-    hiddenRacetrackIds: doloresRacetrackIds,
-    hiddenCategoryIds: doloresPartnerCategoryIds,
-  };
 }
 
 function allowedRedirect(value: unknown): string {
@@ -134,10 +78,6 @@ function allowedRedirect(value: unknown): string {
   return publishedOrigin;
 }
 
-function productModeOf(value: unknown): "racing" | "lottery" | "both" {
-  return value === "lottery" || value === "both" ? value : "racing";
-}
-
 /** A new agency starts with one service. Both is added later by the owner. */
 function startingModeOf(value: unknown): "racing" | "lottery" {
   return value === "lottery" ? "lottery" : "racing";
@@ -147,11 +87,6 @@ function startingModeOf(value: unknown): "racing" | "lottery" {
 function removalNameMatches(typed: string, name: string): boolean {
   const clean = (value: string) => value.trim().replace(/\s+/g, " ").toLocaleLowerCase("es-AR");
   return clean(typed).length > 0 && clean(typed) === clean(name);
-}
-
-function readText(body: object, key: string): string {
-  const value = (body as Record<string, unknown>)[key];
-  return typeof value === "string" ? value : "";
 }
 
 const photoBuckets = ["day-photos", "deposit-photos", "expense-photos", "cash-photos"];
@@ -178,20 +113,6 @@ async function removePhotoFolder(admin: SupabaseClient, bucket: string, agencyId
   return false;
 }
 
-/** The agency row and both books. Undoes a half-made agency, and ends a purge. */
-async function removeAgency(admin: SupabaseClient, agencyId: string): Promise<boolean> {
-  const { error: lotteryError } = await admin.from("lottery_ledgers").delete().eq("agency_id", agencyId);
-  if (lotteryError) {
-    return false;
-  }
-  const { error: ledgerError } = await admin.from("ledgers").delete().eq("agency_id", agencyId);
-  if (ledgerError) {
-    return false;
-  }
-  const { error: agencyError } = await admin.from("agencies").delete().eq("agency_id", agencyId);
-  return !agencyError;
-}
-
 /** Who a user is, for the trash list: the name, or else the email. */
 async function peopleNames(admin: SupabaseClient, userIds: string[]): Promise<Map<string, string>> {
   const names = new Map<string, string>();
@@ -206,44 +127,6 @@ async function peopleNames(admin: SupabaseClient, userIds: string[]): Promise<Ma
     }
   }
   return names;
-}
-
-type AgencyInsert = { agencyId: string } | { status: number; message: string; code?: string };
-
-/**
- * A new agency gets the first free id (-2, -3...). A live agency with the same
- * name stops it with code name-taken, so the app can warn; with
- * allowDuplicateName it goes on to the next id. An id held by a removed agency,
- * or by an agency with another name, is skipped the same way.
- */
-async function insertAgency(
-  admin: SupabaseClient,
-  baseId: string,
-  name: string,
-  productMode: string,
-  allowDuplicateName = false,
-): Promise<AgencyInsert> {
-  for (let attempt = 1; attempt <= 20; attempt += 1) {
-    const agencyId = attempt === 1 ? baseId : `${baseId}-${attempt}`;
-    const { error } = await admin.from("agencies").insert({ agency_id: agencyId, name, product_mode: productMode });
-    if (!error) {
-      return { agencyId };
-    }
-    if (error.code !== "23505") {
-      return { status: 400, message: "No se pudo crear la agencia." };
-    }
-    const { data: existing } = await admin
-      .from("agencies")
-      .select("name, archived_at")
-      .eq("agency_id", agencyId)
-      .maybeSingle();
-    // "Lavalle 1442 2" also owns lavalle-1442-2, but it is another name: skip it.
-    const sameName = typeof existing?.name === "string" && agencyIdFromName(existing.name) === baseId;
-    if (existing?.archived_at == null && sameName && !allowDuplicateName) {
-      return { status: 409, message: "Ya hay una agencia con ese nombre.", code: "name-taken" };
-    }
-  }
-  return { status: 400, message: "No se pudo crear la agencia." };
 }
 
 Deno.serve(async (req: Request) => {
@@ -353,7 +236,7 @@ Deno.serve(async (req: Request) => {
   if (action === "list") {
     const { data, error } = await admin
       .from("agencies")
-      .select("agency_id, name, personal_user_id, product_mode")
+      .select("*")
       .is("archived_at", null)
       .order("created_at");
     if (error || !data) {
@@ -379,6 +262,8 @@ Deno.serve(async (req: Request) => {
         access: memberIds.has(row.agency_id) ? "member" : fullAccess && row.personal_user_id == null ? "full" : null,
         productMode: productModeOf(row.product_mode),
         testOf: othersTest ? names.get(row.personal_user_id) ?? "" : "",
+        // A branch opened by an owner (branches.sql). "*" keeps the list working before it.
+        branchOf: typeof row.branch_of === "string" ? row.branch_of : "",
       };
     });
     return json(200, { agencies });
@@ -386,7 +271,7 @@ Deno.serve(async (req: Request) => {
 
   if (action === "create-personal") {
     const agencyName = readText(body, "agencyName");
-    const problem = personalAgencyNameProblem(agencyName);
+    const problem = agencyNameProblem(agencyName);
     if (problem) {
       return json(400, { message: problem });
     }
@@ -635,15 +520,8 @@ Deno.serve(async (req: Request) => {
 
     const allowDuplicateName = (body as Record<string, unknown>).allowDuplicateName === true;
     const confirmExisting = (body as Record<string, unknown>).confirmExisting === true;
-    if (!allowDuplicateName) {
-      const { data: sameName } = await admin
-        .from("agencies")
-        .select("agency_id, name")
-        .is("archived_at", null)
-        .is("personal_user_id", null);
-      if ((sameName ?? []).some((row) => typeof row.name === "string" && agencyIdFromName(row.name) === baseId)) {
-        return json(409, { message: "Ya hay una agencia con ese nombre.", code: "name-taken" });
-      }
+    if (!allowDuplicateName && await nameTaken(admin, baseId)) {
+      return json(409, { message: "Ya hay una agencia con ese nombre.", code: "name-taken" });
     }
     if (!confirmExisting && await accountFor(admin, cleanEmail)) {
       return json(409, { message: "Ese correo ya tiene una cuenta.", code: "existing-account" });

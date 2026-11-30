@@ -25,6 +25,8 @@ export type AgencyEntry = {
   testOf: string;
   /** member: the account is in it. full: it opens it for real with full access. */
   access: "member" | "full" | null;
+  /** A branch an owner opened: the name of its main agency. Empty otherwise. */
+  branchOfName: string;
 };
 
 /**
@@ -89,6 +91,7 @@ function agencyEntryFrom(value: unknown): AgencyEntry | null {
     productMode: agencyModeFrom(row.productMode),
     testOf: row.kind === "test" && typeof row.testOf === "string" ? row.testOf.trim() : "",
     access: row.access === "member" || row.access === "full" ? row.access : null,
+    branchOfName: typeof row.branchOf === "string" ? row.branchOf : "",
   };
 }
 
@@ -100,10 +103,15 @@ function createAgencyAdmin(client: SupabaseClient): AgencyAdmin {
       if (error || !Array.isArray(agencies)) {
         throw new Error("agencies");
       }
-      return agencies.flatMap((row) => {
+      const entries = agencies.flatMap((row) => {
         const entry = agencyEntryFrom(row);
         return entry ? [entry] : [];
       });
+      // The list brings the id of the main agency: show its name.
+      const names = new Map(entries.map((entry) => [entry.agencyId, entry.name]));
+      return entries.map((entry) =>
+        entry.branchOfName ? { ...entry, branchOfName: names.get(entry.branchOfName) ?? "otra agencia" } : entry,
+      );
     },
     async create(agencyName, ownerName, ownerEmail, productMode, options = {}) {
       const problem = newAgencyProblem(agencyName, ownerName, ownerEmail);

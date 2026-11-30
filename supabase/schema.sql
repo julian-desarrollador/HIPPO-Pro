@@ -12,8 +12,14 @@ create table public.agencies (
   created_at timestamptz not null default now(),
   -- A removed agency keeps its data. It leaves the list and nobody signs in.
   archived_at timestamptz,
-  archived_by uuid
+  archived_by uuid,
+  -- A branch an owner opened (branches.sql): the main agency of the group, and who opened it.
+  branch_of text references public.agencies (agency_id),
+  created_by uuid references auth.users (id)
 );
+
+create index agencies_branch_of_idx on public.agencies (branch_of);
+create index agencies_created_by_idx on public.agencies (created_by);
 
 -- One row per person and agency: the same account can be in several agencies.
 -- Role, name and can_invite_owners belong to that agency.
