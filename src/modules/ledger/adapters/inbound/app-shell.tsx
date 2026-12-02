@@ -164,7 +164,7 @@ async function loadRealAgencies(
 async function loadAgency(
   client: SupabaseClient,
   agencyId: string,
-): Promise<{ name: string; mode: AgencyMode; found: boolean; branchOf: string }> {
+): Promise<{ name: string; mode: AgencyMode; found: boolean; branchOf: string; test: boolean }> {
   const fallbackName = agencyId === PREVIEW_AGENCY_ID ? PREVIEW_AGENCY_NAME : "Agencia";
   // "*" keeps the read working before branches.sql adds branch_of.
   const { data, error } = await client
@@ -178,12 +178,13 @@ async function loadAgency(
       !nameOnly.error && nameOnly.data && typeof nameOnly.data.name === "string" && nameOnly.data.name.trim()
         ? nameOnly.data.name.trim()
         : fallbackName;
-    return { name, mode: "racing", found: true, branchOf: "" };
+    return { name, mode: "racing", found: true, branchOf: "", test: false };
   }
   const name = data && typeof data.name === "string" && data.name.trim() ? data.name.trim() : fallbackName;
   // A profile always points to an existing agency, so a missing row means it was removed.
   const branchOf = data && typeof data.branch_of === "string" ? data.branch_of : "";
-  return { name, mode: agencyModeFrom(data?.product_mode), found: data !== null, branchOf };
+  const test = Boolean(data && typeof data.personal_user_id === "string" && data.personal_user_id);
+  return { name, mode: agencyModeFrom(data?.product_mode), found: data !== null, branchOf, test };
 }
 
 function localPreviewMode(): AgencyMode {
@@ -317,6 +318,9 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
   }
   const client = clientRef.current;
   const [phase, setPhase] = useState<Phase>({ status: "loading" });
+  // ★ Ver como operador: what the screen shows for an administrator who owns the agency.
+  const [viewAsOperator, setViewAsOperator] = useState(false);
+  const toggleView = useCallback(() => setViewAsOperator((current) => !current), []);
   const [visit, setVisit] = useState<{
     agencyId: string;
     agencyName: string;
@@ -443,11 +447,11 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
     }
     try {
       // Each agency's name and mode. A removed one leaves the list.
-      const open: (Membership & { name: string; mode: AgencyMode; branchOf: string; viaFullAccess?: boolean })[] = [];
+      const open: (Membership & { name: string; mode: AgencyMode; branchOf: string; viaFullAccess?: boolean; test?: boolean })[] = [];
       for (const membership of memberships) {
         const agency = await loadAgency(client, membership.agencyId);
         if (agency.found) {
-          open.push({ ...membership, name: agency.name, mode: agency.mode, branchOf: agency.branchOf });
+          open.push({ ...membership, name: agency.name, mode: agency.mode, branchOf: agency.branchOf, test: agency.test });
         }
       }
       // Full access: every other real agency, as owner, in one read.
@@ -487,6 +491,7 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
           mode: agency.mode,
           role: agency.role,
           ...(agency.branchOf ? { branchOf: agency.branchOf } : {}),
+          ...(agency.test ? { test: true } : {}),
           ...(agency.viaFullAccess ? { viaFullAccess: true } : {}),
         })),
         repository,
@@ -570,6 +575,7 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
 
   function signOut() {
     setVisit(null);
+    setViewAsOperator(false);
     void client.auth.signOut();
   }
 
@@ -717,6 +723,11 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
         personalVisit: false,
       };
 
+  // Only the developer account (the one with the Papelera) switches how it sees an agency it owns.
+  const canSwitchView = phase.canManageTrash && phase.role === "owner";
+  const shownRole: ViewerRole = canSwitchView && viewAsOperator ? "operator" : phase.role;
+  const roleView = canSwitchView ? { viewing: shownRole, toggle: toggleView } : null;
+
   const pages = (
     <OperatorAdminProvider client={client} agencyId={phase.agencyId} canInviteOwners={phase.canInviteOwners}>
       <AgencyAdminProvider client={client} enabled={phase.canCreateAgencies}>
@@ -733,7 +744,7 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
     <LedgerProvider
       key={visit?.agencyId ?? "home"}
       repository={book.repository}
-      role={phase.role}
+      role={shownRole}
       displayName={phase.displayName}
       agencyName={book.agencyName}
       agencyMode={book.agencyMode}
@@ -754,6 +765,7 @@ function RemoteShell({ config, children }: { config: SupabaseConfig; children: R
       signOut={signOut}
       addService={addService}
       removeService={removeService}
+      roleView={roleView}
     >
       <LotteryProvider open={lotteryOpener}>
         {visit?.readOnly ? (

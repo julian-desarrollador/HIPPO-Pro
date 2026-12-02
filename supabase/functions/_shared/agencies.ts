@@ -53,6 +53,12 @@ export function agencyNameProblem(agencyName: string): string | null {
   return null;
 }
 
+/** A test agency's id: the name and a random suffix, so two tests never collide. */
+export function personalAgencyId(name: string): string {
+  const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 6);
+  return `${agencyIdFromName(name)}-${suffix}`;
+}
+
 export function currentMonth(): string {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Argentina/Buenos_Aires",

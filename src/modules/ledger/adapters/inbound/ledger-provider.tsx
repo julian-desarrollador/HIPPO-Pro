@@ -68,6 +68,17 @@ import { createLocalStorageLedgerRepository } from "../outbound/local-storage-le
 import type { LedgerRepository } from "../../application/ports/ledger-repository";
 import type { LedgerSnapshot } from "../../domain/types";
 
+/**
+ * An administrator account that owns the open agency can live the app as an
+ * operator, and come back. Only what the screen shows changes: the account,
+ * its permissions and its books stay the same.
+ */
+export type RoleView = {
+  /** The role the screen shows now. */
+  viewing: ViewerRole;
+  toggle: () => void;
+};
+
 /** An agency the signed-in account is in. */
 export type AgencyChoice = {
   agencyId: string;
@@ -78,6 +89,8 @@ export type AgencyChoice = {
   branchOf?: string;
   /** Opened with full access, not as a member of it. */
   viaFullAccess?: boolean;
+  /** A private test agency of this account, such as HippoPro Soporte. Its branches are tests too. */
+  test?: boolean;
 };
 
 type LedgerContextValue = {
@@ -102,6 +115,8 @@ type LedgerContextValue = {
   switchAgency: ((agencyId: string) => void) | null;
   sessionAgencyId: string;
   setRole: (role: ViewerRole) => void;
+  /** ★ Ver como operador. Null for anyone who is not an administrator owning this agency. */
+  roleView: RoleView | null;
   persistence: "browser" | "agency";
   readOnly: boolean;
   personalVisit: boolean;
@@ -226,6 +241,7 @@ export function LedgerProvider({
   signOut = null,
   addService = null,
   removeService = null,
+  roleView = null,
 }: {
   children: ReactNode;
   repository?: LedgerRepository;
@@ -250,6 +266,7 @@ export function LedgerProvider({
   signOut?: (() => void) | null;
   addService?: ((service: AgencyService) => Promise<void>) | null;
   removeService?: ((service: AgencyService) => Promise<void>) | null;
+  roleView?: RoleView | null;
 }) {
   const fallback = useRef<LedgerRepository | null>(null);
   if (!externalRepository && fallback.current === null) {
@@ -316,6 +333,7 @@ export function LedgerProvider({
           setPreviewRole(next);
         }
       },
+      roleView,
       persistence,
       readOnly,
       personalVisit,
@@ -443,7 +461,7 @@ export function LedgerProvider({
       removeService,
       reset: () => publish(() => repository.reset(), true),
     };
-  }, [addService, agencyMode, agencyName, agencies, canAccessAll, canCreateAgencies, canInviteOwners, canManageTrash, changePassword, chosenMonth, switchAgency, userEmail, displayName, leaveVisit, lockedRole, persistence, personalVisit, readOnly, removeService, repository, role, sessionAgencyId, signOut, userId, version]);
+  }, [addService, agencyMode, agencyName, agencies, canAccessAll, canCreateAgencies, canInviteOwners, canManageTrash, changePassword, chosenMonth, switchAgency, userEmail, displayName, leaveVisit, lockedRole, persistence, personalVisit, readOnly, removeService, repository, role, roleView, sessionAgencyId, signOut, userId, version]);
 
   return (
     <RacingCommitContext.Provider value={racingCommitRef}>

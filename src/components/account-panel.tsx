@@ -1,15 +1,19 @@
 import { useState } from "react";
 import { Text, View } from "react-native";
 
+import { AdminStar } from "@/components/admin-mark";
 import { ConfirmDialog, Dialog, Feedback, Field, PasswordField, PrimaryButton, SecondaryButton } from "@/components/form-controls";
 import { SectionTitle } from "@/components/screen-frame";
 import { newPasswordProblem } from "@/modules/identity/password-rule";
 import { useLedger } from "@/modules/ledger";
 
-function InfoRow({ label, value }: { label: string; value: string }) {
+function InfoRow({ label, value, admin = false }: { label: string; value: string; admin?: boolean }) {
   return (
     <View className="gap-0.5">
-      <Text className="text-[15px] text-muted">{label}</Text>
+      <View className="flex-row items-center gap-1.5">
+        {admin ? <AdminStar size={14} /> : null}
+        <Text className="text-[15px] text-muted">{label}</Text>
+      </View>
       <Text className="text-[17px] font-semibold text-navy" selectable>
         {value}
       </Text>
@@ -27,7 +31,7 @@ export function AccountPanel({
   onClose: () => void;
   onBack?: () => void;
 }) {
-  const { displayName, userEmail, role, agencyName, canCreateAgencies, canAccessAll, changePassword, signOut } = useLedger();
+  const { displayName, userEmail, role, agencyName, canCreateAgencies, canAccessAll, canManageTrash, changePassword, signOut } = useLedger();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [repeat, setRepeat] = useState("");
@@ -86,7 +90,13 @@ export function AccountPanel({
           {userEmail ? <InfoRow label="Correo" value={userEmail} /> : null}
           <InfoRow label="Rol" value={role === "owner" ? "Dueño" : "Operador"} />
           <InfoRow label="Agencia" value={agencyName} />
-          {marks.length > 0 ? <InfoRow label="Permisos" value={marks.join(" · ")} /> : null}
+          {marks.length > 0 ? (
+            canManageTrash ? (
+              <InfoRow label="Permisos de administración" value={marks.join(" · ")} admin />
+            ) : (
+              <InfoRow label="Permisos" value={marks.join(" · ")} />
+            )
+          ) : null}
         </View>
 
         {changePassword ? (

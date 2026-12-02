@@ -1,4 +1,3 @@
-import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useState } from "react";
 import { Pressable, Text, useWindowDimensions, View } from "react-native";
 
@@ -16,7 +15,6 @@ import { SectionTitle } from "@/components/screen-frame";
 import { ServiceIcons } from "@/components/service-tags";
 import { ConfirmNotice, NoticeLine, NoticeName } from "@/components/confirm-notice";
 import { wideLayout } from "@/constants/layout";
-import { usePalette } from "@/constants/palette";
 import {
   useAgencyAdmin,
   type AgencyEntry,
@@ -32,6 +30,9 @@ function isTest(agency: AgencyEntry): boolean {
 
 /** Under the name: a test, or another agency of this same account. */
 function testTag(agency: AgencyEntry): string | null {
+  if (agency.removable) {
+    return agency.branchOfName ? `Prueba · Sucursal de ${agency.branchOfName}` : "Prueba";
+  }
   if (agency.kind === "home") {
     return "Tuya";
   }
@@ -45,199 +46,6 @@ function testTag(agency: AgencyEntry): string | null {
     return `Sucursal de ${agency.branchOfName}`;
   }
   return null;
-}
-
-export function AgencyMenuList({
-  active,
-  onEntered,
-}: {
-  active: boolean;
-  onEntered: () => void;
-}) {
-  const admin = useAgencyAdmin();
-  const visit = useAgencyVisit();
-  const { snapshot, sessionAgencyId, switchAgency } = useLedger();
-  const viewedAgencyId = snapshot.agencyId;
-  const [agencies, setAgencies] = useState<AgencyEntry[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [pendingRemoval, setPendingRemoval] = useState<AgencyEntry | null>(null);
-  const palette = usePalette();
-
-  useEffect(() => {
-    if (!active || !admin) {
-      return;
-    }
-    let alive = true;
-    setLoading(true);
-    setError("");
-    const directory = admin;
-    void (async () => {
-      try {
-        const rows = await directory.list();
-        if (alive) {
-          setAgencies(rows);
-          setLoading(false);
-        }
-      } catch {
-        if (alive) {
-          setAgencies([]);
-          setError("No se pudo cargar la lista.");
-          setLoading(false);
-        }
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [active, admin]);
-
-  if (!admin || !visit) {
-    return null;
-  }
-  const directory = admin;
-  const openVisit = visit.open;
-  const openPersonalVisit = visit.openPersonal;
-  const leaveVisit = visit.leave;
-
-  async function confirmRemoval() {
-    if (!pendingRemoval || busy) {
-      return;
-    }
-    const agency = pendingRemoval;
-    setBusy(true);
-    setError("");
-    const problem = await directory.removePersonal(agency.agencyId);
-    if (problem) {
-      setError(problem);
-      setBusy(false);
-      setPendingRemoval(null);
-      return;
-    }
-    if (agency.agencyId === viewedAgencyId) {
-      leaveVisit();
-    }
-    setAgencies((rows) => rows.filter((row) => row.agencyId !== agency.agencyId));
-    setBusy(false);
-    setPendingRemoval(null);
-  }
-
-  async function enter(agency: AgencyEntry) {
-    if (busy || agency.agencyId === sessionAgencyId || agency.agencyId === viewedAgencyId) {
-      return;
-    }
-    if ((agency.kind === "home" || agency.access === "full") && switchAgency) {
-      switchAgency(agency.agencyId);
-      onEntered();
-      return;
-    }
-    setBusy(true);
-    setError("");
-    if (agency.kind === "personal") {
-      const problem = await openPersonalVisit(agency.agencyId, agency.name, agency.productMode);
-      if (problem) {
-        setError(problem);
-        setBusy(false);
-        return;
-      }
-      setBusy(false);
-      onEntered();
-      return;
-    }
-    const opened = await directory.read(agency.agencyId);
-    if (typeof opened === "string") {
-      setError(opened);
-      setBusy(false);
-      return;
-    }
-    openVisit(opened);
-    setBusy(false);
-    onEntered();
-  }
-
-  return (
-    <View className="gap-2">
-      {loading || agencies.length > 0 ? (
-      <View className="overflow-hidden rounded-[14px] border border-line">
-        {loading && agencies.length === 0 ? (
-          <Text className="px-4 py-3 text-[17px] font-semibold text-navy">Cargando…</Text>
-        ) : null}
-        {agencies.map((agency, index) => {
-          const isSession = agency.agencyId === sessionAgencyId;
-          const choosable = !isSession && agency.agencyId !== viewedAgencyId;
-          const last = index === agencies.length - 1;
-          const label = (
-            <>
-              {/* The tag goes under the name, so a long one does not cut the name on a phone. */}
-              <View className="min-w-0 flex-1">
-                <View className="flex-row items-center gap-2">
-                  <Text className="shrink text-[17px] font-semibold text-navy" numberOfLines={1}>
-                    {agency.name}
-                  </Text>
-                  <ServiceIcons mode={agency.productMode} />
-                </View>
-                {choosable && testTag(agency) ? (
-                  <Text className="text-[15px] text-muted" numberOfLines={1}>
-                    {testTag(agency)}
-                  </Text>
-                ) : null}
-              </View>
-              {choosable ? (
-                <Ionicons name="chevron-forward" size={18} color={palette.accent} />
-              ) : (
-                <Text className="shrink-0 text-[15px] text-muted">{isSession ? "Tu agencia" : "Mirando"}</Text>
-              )}
-            </>
-          );
-          return (
-            <View
-              key={agency.agencyId}
-              className={
-                last
-                  ? "flex-row items-center gap-3 px-4 py-3"
-                  : "flex-row items-center gap-3 border-b border-line px-4 py-3"
-              }
-            >
-              {choosable ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Entrar a ${agency.name}`}
-                  onPress={() => void enter(agency)}
-                  className="min-w-0 flex-1 cursor-pointer flex-row items-center gap-3"
-                  style={({ pressed }) => (pressed ? { backgroundColor: palette.tint } : undefined)}
-                >
-                  {label}
-                </Pressable>
-              ) : (
-                <View className="min-w-0 flex-1 flex-row items-center gap-3">{label}</View>
-              )}
-              {isTest(agency) ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Quitar ${agency.name}`}
-                  onPress={() => setPendingRemoval(agency)}
-                  className="cursor-pointer"
-                >
-                  <Text className="text-[15px] font-semibold text-negative">Quitar</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          );
-        })}
-      </View>
-      ) : null}
-      {error ? <Text className="text-[15px] text-negative">{error}</Text> : null}
-      <ConfirmDialog
-        visible={pendingRemoval !== null}
-        title={pendingRemoval ? `¿Quitar ${pendingRemoval.name}?` : "¿Quitar esta agencia?"}
-        detail="Sale de la lista. Si fue un error, se puede recuperar."
-        confirmLabel="Quitar"
-        onCancel={() => setPendingRemoval(null)}
-        onConfirm={() => void confirmRemoval()}
-      />
-    </View>
-  );
 }
 
 export function AgenciesPanel({
@@ -597,7 +405,7 @@ export function AgenciesPanel({
                     </Text>
                   </Pressable>
                 ) : null}
-                {isTest(agency) ? (
+                {isTest(agency) || (agency.removable && !isSession) ? (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Quitar ${agency.name}`}

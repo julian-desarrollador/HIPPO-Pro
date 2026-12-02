@@ -9,6 +9,9 @@
 // the schedule never move. people are user ids of that agency: each one joins
 // the branch with the same role and name, without an email.
 // A repeated name answers code name-taken unless allowDuplicateName comes.
+// From the caller's own test agency (HippoPro Soporte), the branch is a test
+// too: private to the caller, with a random id, no name check and outside
+// the limit. Someone else's test never opens a branch.
 // Runs with the service role inside Supabase.
 // The app calls it with the caller's session and the anon key only.
 // Keep the Spanish messages aligned with src/modules/identity/branch.ts.
@@ -24,6 +27,7 @@ import {
   insertAgency,
   json,
   nameTaken,
+  personalAgencyId,
   readText,
   removeAgency,
 } from "../_shared/agencies.ts";
@@ -165,42 +169,48 @@ Deno.serve(async (req: Request) => {
     return json(403, { message: "Solo un dueño de la agencia abre una sucursal." });
   }
 
-  // A real agency: not a test, not in the trash.
+  // A real agency, or the caller's own test. Not someone else's test, not in the trash.
   const { data: source, error: sourceError } = await admin
     .from("agencies")
     .select("*")
     .eq("agency_id", sourceAgencyId)
     .maybeSingle();
-  if (sourceError || !source || source.personal_user_id != null || source.archived_at != null) {
+  const test = source?.personal_user_id != null;
+  if (sourceError || !source || source.archived_at != null || (test && source.personal_user_id !== callerId)) {
     return json(400, { message: "Desde esta agencia no se abre una sucursal." });
   }
 
-  const { count, error: countError } = await admin
-    .from("agencies")
-    .select("agency_id", { count: "exact", head: true })
-    .eq("created_by", callerId)
-    .not("branch_of", "is", null);
-  if (countError) {
-    return json(400, { message: "No se pudo abrir la sucursal." });
-  }
-  if ((count ?? 0) >= branchLimit) {
-    return json(409, {
-      message: `Llegaste a ${branchLimit} sucursales. Para abrir otra, escribinos.`,
-      code: "branch-limit",
-    });
+  // The limit counts real branches only. A test branch is the developer's.
+  if (!test) {
+    const { count, error: countError } = await admin
+      .from("agencies")
+      .select("agency_id", { count: "exact", head: true })
+      .eq("created_by", callerId)
+      .not("branch_of", "is", null)
+      .is("personal_user_id", null);
+    if (countError) {
+      return json(400, { message: "No se pudo abrir la sucursal." });
+    }
+    if ((count ?? 0) >= branchLimit) {
+      return json(409, {
+        message: `Llegaste a ${branchLimit} sucursales. Para abrir otra, escribinos.`,
+        code: "branch-limit",
+      });
+    }
   }
 
   const name = agencyName.trim().replace(/\s+/g, " ");
-  const baseId = agencyIdFromName(name);
-  if (!allowDuplicateName && await nameTaken(admin, baseId)) {
+  const baseId = test ? personalAgencyId(name) : agencyIdFromName(name);
+  if (!test && !allowDuplicateName && await nameTaken(admin, baseId)) {
     return json(409, { message: "Ya hay una agencia con ese nombre.", code: "name-taken" });
   }
 
   // Groups stay flat: a branch of a branch belongs to the same main agency.
   const mainAgencyId = typeof source.branch_of === "string" && source.branch_of ? source.branch_of : sourceAgencyId;
-  const created = await insertAgency(admin, baseId, name, services, allowDuplicateName, {
+  const created = await insertAgency(admin, baseId, name, services, test || allowDuplicateName, {
     branch_of: mainAgencyId,
     created_by: callerId,
+    ...(test ? { personal_user_id: callerId } : {}),
   });
   if ("message" in created) {
     return json(created.status, created.code ? { message: created.message, code: created.code } : { message: created.message });
@@ -284,5 +294,5 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  return json(200, { ok: true, agencyId, branchOf: mainAgencyId, name });
+  return json(200, { ok: true, agencyId, branchOf: mainAgencyId, name, test });
 });

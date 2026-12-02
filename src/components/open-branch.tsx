@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 
+import { AdminStar } from "@/components/admin-mark";
 import { ConfirmNotice, NoticeLine } from "@/components/confirm-notice";
 import {
   ChoiceChips,
@@ -12,6 +13,7 @@ import {
   PrimaryButton,
   TextField,
 } from "@/components/form-controls";
+import { wideLayout } from "@/constants/layout";
 import { branchServiceOptions, type BranchServices, type OpenBranchInput } from "@/modules/identity/branch";
 import { useBranchAdmin } from "@/modules/identity/branch-admin";
 import { useOperatorAdmin } from "@/modules/identity/operator-admin";
@@ -29,7 +31,9 @@ export function OpenBranchPanel({
   onClose: () => void;
   onBack: () => void;
 }) {
-  const { agencyName, agencyMode, sessionAgencyId, userId } = useLedger();
+  const { agencyName, agencyMode, sessionAgencyId, userId, agencies } = useLedger();
+  const testAgency = agencies.find((agency) => agency.agencyId === sessionAgencyId)?.test === true;
+  const wide = useWindowDimensions().width >= wideLayout;
   const branches = useBranchAdmin();
   const directory = useOperatorAdmin();
   const [name, setName] = useState("");
@@ -62,7 +66,7 @@ export function OpenBranchPanel({
       } catch {
         if (alive) {
           setPeople([]);
-          setPeopleError("No se pudo cargar la lista de personas. Podés sumarlas después, desde Operadores.");
+          setPeopleError("No se pudo cargar la lista. Las sumás después, en Operadores.");
         }
       }
     })();
@@ -105,56 +109,63 @@ export function OpenBranchPanel({
     return null;
   }
 
+  const submit = () => void open({ sourceAgencyId: sessionAgencyId, name, services, copySettings, people: chosen });
+
   return (
     <>
-      <Dialog visible={visible} title="Sucursal" onClose={close} onBack={onBack}>
-        <View className="gap-4">
-          <Text className="text-[17px] leading-6 text-ink">
-            La sucursal es otra agencia tuya: su propia carga, depósitos, gastos y caja. Desde tu cuenta pasás de una a otra y ves las dos juntas en Mis sucursales.
-          </Text>
-          <Field label="Nombre de la sucursal">
-            <TextField value={name} onChangeText={setName} placeholder={`${agencyName} Centro`} accessibilityLabel="Nombre de la sucursal" />
-          </Field>
-          <Field label="Qué trabaja">
-            <ChoiceChips options={branchServiceOptions} value={services} onChange={setServices} />
-          </Field>
-          <Field label={`Configuración de ${agencyName}`}>
-            <ChoiceChips
-              options={[
-                { id: "copy", label: "Copiarla" },
-                { id: "empty", label: "Empezar de cero" },
-              ]}
-              value={copySettings ? "copy" : "empty"}
-              onChange={(id) => setCopySettings(id === "copy")}
-            />
-            <Text className="mt-2 text-[15px] leading-5 text-muted">
-              {copySettings
-                ? "Copia hipódromos, porcentajes, juegos y categorías de gastos. No copia movimientos ni saldos."
-                : "Arranca vacía, como una agencia nueva."}
-            </Text>
-          </Field>
-          <Field label="¿Quiénes pasan a la sucursal?">
-            {people.length > 0 ? (
-              <MultiChoiceChips options={people} values={chosen} onChange={setChosen} />
-            ) : (
-              <Text className="text-[15px] leading-5 text-muted">
-                {peopleError || "En esta agencia no hay otras personas. Las sumás después, desde Operadores."}
-              </Text>
-            )}
-            {people.length > 0 ? (
-              <Text className="mt-2 text-[15px] leading-5 text-muted">
-                Tocá a quienes también trabajan en la sucursal. Entran con la misma cuenta y el mismo rol. Vos entrás como dueño.
-              </Text>
-            ) : null}
-          </Field>
-          <Text className="text-[15px] leading-5 text-muted">Las cuentas corrientes son de cada sucursal.</Text>
-          <PrimaryButton
-            label={busy ? "Abriendo…" : "Abrir sucursal"}
-            onPress={() =>
-              void open({ sourceAgencyId: sessionAgencyId, name, services, copySettings, people: chosen })
-            }
-          />
-          <Feedback error={error} />
+      <Dialog
+        visible={visible}
+        title={wide ? "Nueva sucursal" : "Sucursal"}
+        onClose={close}
+        onBack={onBack}
+        wide={wide}
+        maxWidth={760}
+        footer={
+          <View className="gap-3">
+            <Feedback error={error} />
+            <View className={wide ? "items-end" : ""}>
+              <PrimaryButton label={busy ? "Abriendo…" : "Abrir sucursal"} onPress={submit} />
+            </View>
+          </View>
+        }
+      >
+        {testAgency ? (
+          <View className="flex-row items-center gap-2 self-start rounded-full bg-amber-soft px-3 py-1">
+            <AdminStar size={14} />
+            <Text className="text-[14px] font-semibold text-amber-ink">Prueba · solo la ves vos</Text>
+          </View>
+        ) : null}
+        <View className={wide ? "flex-row items-start gap-6" : "gap-4"}>
+          <View className={wide ? "min-w-0 flex-1 gap-4" : "gap-4"}>
+            <Field label="Nombre">
+              <TextField value={name} onChangeText={setName} placeholder="Ej.: Centro" accessibilityLabel="Nombre de la sucursal" />
+            </Field>
+            <Field label="Qué trabaja">
+              <ChoiceChips options={branchServiceOptions} value={services} onChange={setServices} />
+            </Field>
+          </View>
+          <View className={wide ? "min-w-0 flex-1 gap-4" : "gap-4"}>
+            <Field label="Configuración">
+              <ChoiceChips
+                options={[
+                  { id: "copy", label: `Copiar de ${agencyName}` },
+                  { id: "empty", label: "Desde cero" },
+                ]}
+                value={copySettings ? "copy" : "empty"}
+                onChange={(id) => setCopySettings(id === "copy")}
+              />
+              {copySettings ? (
+                <Text className="mt-2 text-[15px] leading-5 text-muted">Hipódromos, porcentajes y juegos. Sin movimientos.</Text>
+              ) : null}
+            </Field>
+            <Field label="Quiénes pasan">
+              {people.length > 0 ? (
+                <MultiChoiceChips options={people} values={chosen} onChange={setChosen} />
+              ) : (
+                <Text className="text-[15px] leading-5 text-muted">{peopleError || `No hay otras personas en ${agencyName}.`}</Text>
+              )}
+            </Field>
+          </View>
         </View>
       </Dialog>
       <ConfirmDialog

@@ -3,6 +3,7 @@ import { Animated, Pressable, ScrollView, Text, useWindowDimensions, View } from
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 
+import { AdminStar } from "@/components/admin-mark";
 import { monthTitle, shiftMonth } from "@/components/calendar-grid";
 import { ConfirmDialog, SecondaryButton } from "@/components/form-controls";
 import { useAgencyAdmin } from "@/modules/identity/agency-admin";
@@ -22,7 +23,7 @@ export function ScreenFrame({
   const menuWidth = useDesktopSidebarWidth();
   const insets = useSafeAreaInsets();
   const palette = usePalette();
-  const { viewMonth, setViewMonth, readOnly, personalVisit, agencyName, snapshot, leaveVisit } = useLedger();
+  const { viewMonth, setViewMonth, readOnly, personalVisit, agencyName, snapshot, leaveVisit, roleView, canManageTrash } = useLedger();
   const admin = useAgencyAdmin();
   const [confirmingRemoval, setConfirmingRemoval] = useState(false);
   const [removalError, setRemovalError] = useState("");
@@ -60,11 +61,28 @@ export function ScreenFrame({
             paddingBottom: wide ? 48 : mobileTabBarHeight + insets.bottom + 24,
           }}>
           <View style={{ width: "100%", minWidth: 0 }}>
+          {roleView?.viewing === "operator" ? (
+            <View className="mb-4 flex-row flex-wrap items-center justify-between gap-3 rounded-[14px] border border-line bg-amber-soft px-4 py-3">
+              <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                <AdminStar />
+                <Text className="min-w-0 flex-1 text-[17px] font-semibold text-amber-ink">
+                  Estás viendo la app como un operador.
+                </Text>
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel="Volver a ver como dueño" onPress={roleView.toggle} className="cursor-pointer">
+                <Text className="text-[17px] font-semibold text-accent">Volver a dueño</Text>
+              </Pressable>
+            </View>
+          ) : null}
           {readOnly || personalVisit ? (
             <View className="mb-4 flex-row flex-wrap items-center justify-between gap-3 rounded-[14px] border border-line bg-card px-4 py-3">
-              <Text className="min-w-0 flex-1 text-[17px] font-semibold text-navy">
-                {personalVisit ? `Estás en ${agencyName}. Agencia de prueba.` : `Estás mirando ${agencyName}. Solo lectura.`}
-              </Text>
+              {/* The developer account sees the star here. Whoever else looks at another agency does not. */}
+              <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                {canManageTrash ? <AdminStar /> : null}
+                <Text className="min-w-0 flex-1 text-[17px] font-semibold text-navy">
+                  {personalVisit ? `Estás en ${agencyName}. Agencia de prueba.` : `Estás mirando ${agencyName}. Solo lectura.`}
+                </Text>
+              </View>
               <View className="flex-row items-center gap-3">
                 {personalVisit && admin ? (
                   <Pressable

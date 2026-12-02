@@ -9,7 +9,7 @@ export type BranchServices = AgencyMode;
 export const branchServiceOptions: { id: BranchServices; label: string }[] = [
   { id: "racing", label: "Hípica" },
   { id: "lottery", label: "Lotería" },
-  { id: "both", label: "Hípica y lotería" },
+  { id: "both", label: "Las dos" },
 ];
 
 const nameMaxLength = 80;

@@ -40,7 +40,7 @@ export { summarizeBranches, type BranchBook, type BranchMonth, type BranchesMont
 export { ledgerErrorMessage } from "./adapters/inbound/error-messages";
 export { AppShell } from "./adapters/inbound/app-shell";
 export { useAgencyVisit } from "./adapters/inbound/agency-visit";
-export { LedgerProvider, useLedger, type AgencyChoice } from "./adapters/inbound/ledger-provider";
+export { LedgerProvider, useLedger, type AgencyChoice, type RoleView } from "./adapters/inbound/ledger-provider";
 export { chooseImageFile } from "./adapters/inbound/choose-image-file";
 export { useDayPhotos } from "./adapters/inbound/day-photo-context";
 export { useDepositPhotos } from "./adapters/inbound/deposit-photo-context";

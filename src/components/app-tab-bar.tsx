@@ -24,7 +24,8 @@ import { isLotteryPath, palette, usePalette } from "@/constants/palette";
 import { ServiceIcons, ServiceLine, ServiceTags } from "@/components/service-tags";
 import { AddServiceAction, AgencyServiceCards, RemoveServiceActions } from "@/components/add-service-card";
 import { AccountPanel } from "@/components/account-panel";
-import { AgenciesPanel, AgencyMenuList } from "@/components/agencies-panel";
+import { AdminButton, AdminNote } from "@/components/admin-mark";
+import { AgenciesPanel } from "@/components/agencies-panel";
 import { ConfirmDialog, Dialog, SecondaryButton } from "@/components/form-controls";
 import { HelpPanel } from "@/components/help-panel";
 import { OpenBranchPanel } from "@/components/open-branch";
@@ -34,7 +35,7 @@ import { SupportInbox } from "@/components/support-inbox";
 import { TrashPanel } from "@/components/trash-panel";
 import { canOpenBranch, groupAgencies, ownedGroup } from "@/modules/identity/branch";
 import { useBranchAdmin } from "@/modules/identity/branch-admin";
-import { canAddService, useLedger, type AgencyChoice, type AgencyMode, type AgencyService, type ViewerRole } from "@/modules/ledger";
+import { canAddService, useLedger, type AgencyChoice, type AgencyMode, type AgencyService, type RoleView, type ViewerRole } from "@/modules/ledger";
 
 const TAB_ICONS = {
   home: "home",
@@ -295,9 +296,9 @@ export function TabButton({
 
 export function CustomTabList(props: TabListProps) {
   const { children, style: listStyle, ...rest } = props;
-  const { role, displayName, agencyName, agencyMode, userId, canInviteOwners, canCreateAgencies, canManageTrash, setRole, signOut, snapshot, addService, removeService, readOnly, personalVisit, agencies, switchAgency, sessionAgencyId } = useLedger();
+  const { role, displayName, agencyName, agencyMode, userId, canInviteOwners, canCreateAgencies, canManageTrash, setRole, signOut, snapshot, addService, removeService, readOnly, personalVisit, agencies, switchAgency, sessionAgencyId, roleView } = useLedger();
   const branchAdmin = useBranchAdmin();
-  const branchOpener = branchAdmin !== null && !readOnly && !personalVisit && canOpenBranch(agencies, sessionAgencyId);
+  const branchOpener = role === "owner" && branchAdmin !== null && !readOnly && !personalVisit && canOpenBranch(agencies, sessionAgencyId);
   const [branchOpen, setBranchOpen] = useState(false);
   const serviceToAdd = role === "owner" && !readOnly ? canAddService(agencyMode) : null;
   const canRemoveService = role === "owner" && !readOnly && agencyMode === "both" && removeService !== null;
@@ -466,16 +467,18 @@ export function CustomTabList(props: TabListProps) {
                 onOpenTrash={canCreateAgencies && canManageTrash ? () => setTrashOpen(true) : null}
                 onOpenMyAccount={() => setMyAccountOpen(true)}
                 onOpenBranch={branchOpener ? () => setBranchOpen(true) : null}
-                agencies={canCreateAgencies ? [] : agencies}
+                roleView={roleView}
+                developer={canManageTrash}
+                agencies={agencies}
                 viewedAgencyId={snapshot.agencyId}
                 onSwitchAgency={switchAgency}
                 onOpenHelp={() => setHelpOpen(true)}
                 onOpenSupport={canCreateAgencies ? () => setSupportOpen(true) : null}
                 agencyMode={agencyMode}
-                serviceToAdd={!canCreateAgencies && serviceToAdd && addService ? serviceToAdd : null}
-                onAddService={!canCreateAgencies && serviceToAdd && addService ? () => addService(serviceToAdd) : null}
-                canRemoveService={!canCreateAgencies && canRemoveService}
-                onRemoveService={!canCreateAgencies && canRemoveService ? removeService : null}
+                serviceToAdd={serviceToAdd && addService ? serviceToAdd : null}
+                onAddService={serviceToAdd && addService ? () => addService(serviceToAdd) : null}
+                canRemoveService={canRemoveService}
+                onRemoveService={canRemoveService ? removeService : null}
               />
             ) : (
               <RoleSwitch role={role} onChange={setRole} />
@@ -765,6 +768,8 @@ function AccountMenu({
   onOpenTrash,
   onOpenMyAccount,
   onOpenBranch,
+  roleView,
+  developer,
   agencies,
   viewedAgencyId,
   onSwitchAgency,
@@ -787,6 +792,10 @@ function AccountMenu({
   onOpenMyAccount: () => void;
   /** Abrir sucursal: an owner of the agency open in the session. */
   onOpenBranch: (() => void) | null;
+  /** ★ Ver como operador / Ver como dueño, for an administrator account. */
+  roleView: RoleView | null;
+  /** The developer account (it has the Papelera): its own buttons carry the star. */
+  developer: boolean;
   /** This account's agencies. Agencias already lists them for whoever creates agencies. */
   agencies: readonly AgencyChoice[];
   viewedAgencyId: string;
@@ -800,6 +809,8 @@ function AccountMenu({
   onRemoveService: ((service: AgencyService) => Promise<void>) | null;
 }) {
   const [confirmingExit, setConfirmingExit] = useState(false);
+  // The star is the developer's alone. Whoever else creates agencies (Fede) gets plain buttons.
+  const ExtraButton = developer ? AdminButton : SecondaryButton;
   const roleLabel = role === "owner" ? "Dueño" : "Operador";
   const label = displayName.trim() ? `${displayName.trim()} · ${roleLabel}` : roleLabel;
 
@@ -843,7 +854,6 @@ function AccountMenu({
         <Dialog visible={open} title={label} onClose={() => onOpenChange(false)}>
           <View className="gap-3">
             <SecondaryButton label="Mi cuenta" onPress={() => pick(onOpenMyAccount)} />
-            {onOpenAgencies ? <AgencyMenuList active={open} onEntered={() => onOpenChange(false)} /> : null}
             {agencies.length > 1 && onSwitchAgency ? (
               <YourAgencies
                 agencies={agencies}
@@ -856,9 +866,6 @@ function AccountMenu({
             ) : null}
             {onOpenOperators ? <SecondaryButton label="Operadores" onPress={() => pick(onOpenOperators)} /> : null}
             {onOpenBranch ? <SecondaryButton label="Abrir sucursal" onPress={() => pick(onOpenBranch)} /> : null}
-            {onOpenAgencies ? <SecondaryButton label="Agencias" onPress={() => pick(onOpenAgencies)} /> : null}
-            {onOpenTrash ? <SecondaryButton label="Papelera" onPress={() => pick(onOpenTrash)} /> : null}
-            {onOpenSupport ? <SecondaryButton label="Consultas" onPress={() => pick(onOpenSupport)} /> : null}
             {onOpenHelp ? <SecondaryButton label="Ayuda" onPress={() => pick(onOpenHelp)} /> : null}
             {(serviceToAdd && openAdd) || (canRemoveService && openRemove) ? (
               <AgencyServiceCards
@@ -880,6 +887,20 @@ function AccountMenu({
                     : undefined
                 }
               />
+            ) : null}
+            {onOpenAgencies || onOpenTrash || onOpenSupport || roleView ? (
+              <View className="gap-3 border-t border-line pt-3">
+                {roleView ? (
+                  <AdminButton
+                    label={roleView.viewing === "owner" ? "Ver como operador" : "Ver como dueño"}
+                    onPress={() => pick(roleView.toggle)}
+                  />
+                ) : null}
+                {onOpenAgencies ? <ExtraButton label="Agencias" onPress={() => pick(onOpenAgencies)} /> : null}
+                {onOpenTrash ? <ExtraButton label="Papelera" onPress={() => pick(onOpenTrash)} /> : null}
+                {onOpenSupport ? <ExtraButton label="Consultas" onPress={() => pick(onOpenSupport)} /> : null}
+                {developer ? <AdminNote /> : null}
+              </View>
             ) : null}
             <SecondaryButton label="Salir" onPress={askSignOut} />
           </View>

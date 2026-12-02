@@ -27,6 +27,8 @@ export type AgencyEntry = {
   access: "member" | "full" | null;
   /** A branch an owner opened: the name of its main agency. Empty otherwise. */
   branchOfName: string;
+  /** The account's own test branch: it has Quitar although the account is in it. */
+  removable: boolean;
 };
 
 /**
@@ -92,6 +94,7 @@ function agencyEntryFrom(value: unknown): AgencyEntry | null {
     testOf: row.kind === "test" && typeof row.testOf === "string" ? row.testOf.trim() : "",
     access: row.access === "member" || row.access === "full" ? row.access : null,
     branchOfName: typeof row.branchOf === "string" ? row.branchOf : "",
+    removable: row.removable === true,
   };
 }
 

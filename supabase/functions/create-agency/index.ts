@@ -28,6 +28,7 @@ import {
   insertAgency,
   json,
   nameTaken,
+  personalAgencyId,
   productModeOf,
   readText,
   removeAgency,
@@ -36,11 +37,6 @@ import { accountFor, addPersonToAgency, agencyCount, hasFullAccess, removePerson
 
 const publishedOrigin = "https://hippopro.com.ar";
 const legacyOrigin = "https://hippo-pro.vercel.app";
-
-function personalAgencyId(name: string): string {
-  const suffix = crypto.randomUUID().replace(/-/g, "").slice(0, 6);
-  return `${agencyIdFromName(name)}-${suffix}`;
-}
 
 function newAgencyProblem(agencyName: string, ownerName: string, ownerEmail: string): string | null {
   const nameProblem = agencyNameProblem(agencyName);
@@ -186,6 +182,11 @@ Deno.serve(async (req: Request) => {
 
   const action = "action" in body ? body.action : null;
 
+  // A test branch the caller opened from their own test agency (open-branch). They are in it
+  // as owner, but they may still remove it and delete it, unlike any other agency of theirs.
+  const ownTestBranch = (agency: { personal_user_id?: unknown; branch_of?: unknown } | null) =>
+    agency !== null && agency.personal_user_id === callerId && typeof agency.branch_of === "string" && agency.branch_of !== "";
+
   if (action === "read") {
     const agencyId = readText(body, "agencyId");
     if (!agencyId) {
@@ -264,6 +265,8 @@ Deno.serve(async (req: Request) => {
         testOf: othersTest ? names.get(row.personal_user_id) ?? "" : "",
         // A branch opened by an owner (branches.sql). "*" keeps the list working before it.
         branchOf: typeof row.branch_of === "string" ? row.branch_of : "",
+        // The caller's own test branch: it has Quitar although the caller is in it.
+        removable: ownTestBranch(row),
       };
     });
     return json(200, { agencies });
@@ -312,14 +315,17 @@ Deno.serve(async (req: Request) => {
   // to the trash like a real one: it can be restored, or purged from there.
   if (action === "delete-personal") {
     const agencyId = readText(body, "agencyId");
-    if (!agencyId || memberIds.has(agencyId)) {
+    if (!agencyId) {
       return json(400, { message: "No se pudo quitar la agencia." });
     }
     const { data: agency, error: agencyError } = await admin
       .from("agencies")
-      .select("personal_user_id, archived_at")
+      .select("*")
       .eq("agency_id", agencyId)
       .maybeSingle();
+    if (memberIds.has(agencyId) && !ownTestBranch(agency)) {
+      return json(400, { message: "No se pudo quitar la agencia." });
+    }
     const ownTest = agency?.personal_user_id === callerId;
     const othersTest = managesTrash && typeof agency?.personal_user_id === "string";
     if (agencyError || !agency || !(ownTest || othersTest) || agency.archived_at != null) {
@@ -419,14 +425,17 @@ Deno.serve(async (req: Request) => {
     if (!agencyId) {
       return json(400, { message: "No se pudo borrar la agencia." });
     }
-    if (agencyId === "agencia-dolores" || memberIds.has(agencyId)) {
+    if (agencyId === "agencia-dolores") {
       return json(400, { message: "Esta agencia no se puede borrar." });
     }
     const { data: agency, error: agencyError } = await admin
       .from("agencies")
-      .select("name, archived_at")
+      .select("*")
       .eq("agency_id", agencyId)
       .maybeSingle();
+    if (memberIds.has(agencyId) && !ownTestBranch(agency)) {
+      return json(400, { message: "Esta agencia no se puede borrar." });
+    }
     if (agencyError || !agency || typeof agency.name !== "string") {
       return json(400, { message: "No se pudo borrar la agencia." });
     }
